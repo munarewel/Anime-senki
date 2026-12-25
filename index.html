@@ -1772,12 +1772,21 @@ function aiTick(h,dt){h.aiT-=dt;if(h.aiT>0)return;h.aiT=(0.12+Math.random()*0.08
   // --- standing under an enemy turret without cover -> step out ---
   const et=enemyTurretAt(h.team,h.x,h.z,15);const covered=!!et&&minionCover(h.team,et);
   if(et&&!covered){const low=close.find(u=>u.hp/u.maxhp<0.2);if(!(low&&hpR>0.6)){const dx=h.x-et.x,dz=h.z-et.z,l=Math.hypot(dx,dz)||1;h.aiMove=[dx/l,dz/l];h.aiTgt=null;return;}}
+  // --- PRIORITY DEFENCE: an enemy Lord or a push on the base turret/core -> kill the Lord / clear the wave first ---
+  const D2=T.defend;if(D2&&hpR>0.35){const lordU=UNITS.find(u=>!u.dead&&u.kind==='minion'&&u.lord&&u.team!==h.team&&dist(u,D2)<D2.range+160);const critical=D2.kind==='core'||D2.idx===0||!!lordU;
+    if(critical&&dist(h,D2)<(lordU?1500:1000)){const low=close.find(u=>dist(u,h)<150&&u.hp/u.maxhp<0.25);if(low){engage(h,low);return;}
+      const tgt=lordU||nearestEnemy(h.team,D2.x,D2.z,D2.range+60,u=>u.kind==='minion');if(tgt){h.aiTgt=tgt;if(dist(h,tgt)<260)engage(h,tgt);else goTo(h,tgt.x,tgt.z);return;}}}
+  // --- join a teammate's gank when he arrives on our lane opponent ---
+  const gk=HEROES.find(u=>u!==h&&!u.dead&&u.team===h.team&&u.gank&&gameT<u.gank.until&&u.gank.t&&!u.gank.t.dead&&dist(u.gank.t,h)<340&&dist(u,u.gank.t)<300);
+  if(gk&&hpR>0.4&&!h.gank){h.commitT=gameT+2;engage(h,gk.gank.t);return;}
   // --- fight enemy heroes when it is a good fight ---
   const disc=(h.lane==='top'||h.lane==='bot'||h.lane==='mid')&&(!T.group||splitter(h,T));const inLane=u=>!disc||laneDist(u,h.lane)<230||Math.abs(u.x-BASE[h.team].x)<420;
   const fightR=h.lane==='jungle'||h.lane==='roam'||T.group?380:300;
   const inRange=foes.filter(u=>dist(u,h)<fightR&&(inLane(u)||(u.hp/u.maxhp<0.2&&dist(u,h)<200))&&!(enemyTurretAt(h.team,u.x,u.z,0)&&!minionCover(h.team,enemyTurretAt(h.team,u.x,u.z,0))&&u.hp/u.maxhp>0.25));
-  const brave=(h.sk||1)>1?0.95:1.05;
-  if(inRange.length&&(fs>=brave||inRange.some(u=>u.hp/u.maxhp<0.2&&hpR>0.4))){const t=bestHeroTarget(h,inRange);engage(h,t);return;}
+  const fighting=h.aggroT>gameT||(h.commitT>gameT);const brave=((h.sk||1)>1?0.95:1.05)-(fighting?0.15:0);
+  // stay committed to the current hero target for a moment instead of flip-flopping every decision
+  if(h.commitT>gameT&&h.aiTgt&&h.aiTgt.kind==='hero'&&!h.aiTgt.dead&&dist(h,h.aiTgt)<fightR+90&&visTo(h.aiTgt,h.team)&&fs>=0.7){engage(h,h.aiTgt);return;}
+  if(inRange.length&&(fs>=brave||inRange.some(u=>u.hp/u.maxhp<0.2&&hpR>0.4))){const t=bestHeroTarget(h,inRange);h.commitT=gameT+1.6;engage(h,t);return;}
   // --- help an ally who is fighting nearby ---
   const ally=HEROES.find(u=>u!==h&&!u.dead&&u.team===h.team&&u.aggroT>gameT&&dist(u,h)<(disc?380:600)&&dist(u,h)>120&&inLane(u));
   if(ally&&fightScore(h,450,ally)>=0.95&&hpR>0.45){goTo(h,ally.x,ally.z);return;}
@@ -1799,14 +1808,19 @@ function aiTick(h,dt){h.aiT-=dt;if(h.aiT>0)return;h.aiT=(0.12+Math.random()*0.08
   // --- jungle / gank / roam routines ---
   if(h.lane==='jungle'&&!T.group){
     if(h.gank&&gameT<h.gank.until){const g=h.gank,t=g.t;if(t.dead||!visTo(t,h.team)){h.gank=null;}else{const B=bushNear(t.x,t.z,h.team);
-      if(dist(h,t)<230){if(fightScore(h,450,t)>=1.05){engage(h,t);return;}}if(B&&dist(h,t)>180)goTo(h,B.x,B.z);else goTo(h,t.x,t.z);return;}}
-    if(h.lvl>=3&&gameT>(h.gankCd||60)){h.gankCd=gameT+22;const tgts=HEROES.filter(u=>!u.dead&&u.team!==h.team&&visTo(u,h.team)&&u.lane!=='jungle'&&(u.hp/u.maxhp<0.75||u.lvl<=h.lvl)&&(BURST[h.ch]||h.lvl>=u.lvl+1));
+      if(dist(h,t)<230){if(fightScore(h,450,t)>=1.0){h.commitT=gameT+2;engage(h,t);return;}}if(B&&dist(h,t)>180)goTo(h,B.x,B.z);else goTo(h,t.x,t.z);return;}}
+    if(h.lvl>=2&&gameT>(h.gankCd||45)){h.gankCd=gameT+16;const tgts=HEROES.filter(u=>!u.dead&&u.team!==h.team&&visTo(u,h.team)&&u.lane!=='jungle'&&(u.hp/u.maxhp<0.8||u.lvl<=h.lvl)&&(BURST[h.ch]||h.lvl>=u.lvl));
       if(tgts.length){const w=tgts.map(u=>(u.lane==='top'||u.lane==='bot'?1.6:1)*(u.hp/u.maxhp<0.6?1.5:1)/(1+dist(u,h)/900));let r=Math.random()*w.reduce((a,b)=>a+b,0),pick=tgts[0];for(let i=0;i<tgts.length;i++){r-=w[i];if(r<=0){pick=tgts[i];break;}}h.gank={t:pick,until:gameT+16};return;}}
     const m=jungleTarget(h);if(m){if(dist(m,h)<120){engage(h,m);}else goTo(h,m.x,m.z);return;}
     // nothing alive yet: wait in the jungle at the camp that spawns next instead of wandering to a lane
     const w=nextCamp(h);if(w&&w.respT<28){const d=Math.hypot(w.home.x-h.x,w.home.z-h.z);if(d>40)goTo(h,w.home.x+(h.team?18:-18),w.home.z+12);else h.aiMove=[0,0];return;}
     laneWalk(h,pushLane(h.team));return;}
-  if(h.lane==='roam'&&!T.group){let buddy=null;
+  if(h.lane==='roam'&&!T.group){
+    // roamer ganks too: wait in a bush near the target, then jump in with the laner
+    if(h.gank&&gameT<h.gank.until){const g=h.gank,t=g.t;if(t.dead||!visTo(t,h.team)){h.gank=null;}else{const B=bushNear(t.x,t.z,h.team);if(dist(h,t)<230){if(fightScore(h,450,t)>=1.0){h.commitT=gameT+2;engage(h,t);return;}}if(B&&dist(h,t)>180)goTo(h,B.x,B.z);else goTo(h,t.x,t.z);return;}}
+    if(gameT>150&&gameT>(h.gankCd||150)&&hpR>0.6){h.gankCd=gameT+28;const tgts=HEROES.filter(u=>!u.dead&&u.team!==h.team&&visTo(u,h.team)&&(u.lane==='mid'||u.lane==='top'||u.lane==='bot')&&u.hp/u.maxhp<0.7&&dist(u,h)<1400);
+      if(tgts.length){tgts.sort((a,b)=>a.hp/a.maxhp-b.hp/b.maxhp);h.gank={t:tgts[0],until:gameT+14};return;}}
+    let buddy=null;
     if(gameT<200)buddy=HEROES.find(u=>u.team===h.team&&!u.dead&&u.lane==='bot');
     if(!buddy||gameT>=200){const rot=['bot','top','mid','jungle'],start=Math.floor(gameT/45);for(let i=0;i<4&&!buddy;i++){const l=rot[(start+i)%4];buddy=HEROES.find(u=>u.team===h.team&&!u.dead&&u.lane===l&&u.hp/u.maxhp>0.3);}}
     if(buddy&&buddy!==h){const bx=buddy.x+(h.team?35:-35),bz=buddy.z+18;if(dist(h,buddy)>70)goTo(h,bx,bz);else{const t=nearestEnemy(h.team,h.x,h.z,200,u=>u.kind==='minion'&&u.hp<120);if(t)engage(h,t);}return;}}
@@ -3451,6 +3465,56 @@ em.up{color:#5fd38a;font-style:normal;font-size:.8em}.mg-bn{background:#ff5a5a;c
 .mg-dg.np{filter:grayscale(.9) brightness(.45);cursor:default}
 .mg-np{font-style:normal;font-size:.62em;color:#ff9a9a;font-weight:900}
 .mg-dh.rnd{border-color:#c79bff}
+.mg-steps2{display:flex;gap:2px}.mg-steps2 i{font-style:normal;font-size:.6em;font-weight:900;width:1.6em;height:1.6em;display:flex;align-items:center;justify-content:center;border-radius:50%;background:rgba(255,255,255,.1);color:rgba(255,255,255,.5)}
+.mg-steps2 i.us{border:1px solid #4fb3ff}.mg-steps2 i.op{border:1px solid #ff5a5a}.mg-steps2 i.done.us{background:#4fb3ff;color:#fff}.mg-steps2 i.done.op{background:#ff5a5a;color:#fff}.mg-steps2 i.cur{background:#ffcf4a;color:#3a1a00;transform:scale(1.2)}
+.mg-draft2{display:flex;flex-direction:column;gap:.4em;height:100%}
+.mg-drow{flex:1;display:flex;gap:.4em;min-height:0}
+.mg-dpan{flex:1;min-width:0;display:flex;flex-direction:column;border-radius:.6em;overflow:hidden;background:rgba(40,60,160,.25);border:1px solid rgba(79,179,255,.4)}
+.mg-dpan.op{background:rgba(160,40,60,.25);border-color:rgba(255,90,90,.45)}
+.mg-dpt{display:flex;align-items:center;gap:.3em;padding:.15em .3em;background:rgba(0,0,0,.35)}.mg-dpt b{flex:1;font-size:.85em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mg-dpt .mg-df{width:1.9em;height:1.9em}
+.mg-dpool{flex:1;display:flex;flex-wrap:wrap;gap:.3em .25em;padding:.3em .25em;align-content:flex-start;overflow-y:auto;touch-action:pan-y}
+.mg-dhx{width:2.65em;height:2.65em;border-radius:50%;background:#222 center/cover;border:3px solid #888;position:relative;flex:0 0 auto}
+.mg-dhx small{position:absolute;top:-.25em;right:-.25em;font-size:.5em;font-weight:900;color:#111;width:1.5em;height:1.5em;line-height:1.5em;text-align:center;border-radius:50%;border:1px solid #000}
+.mg-leg{font-size:.65em!important;display:flex!important;gap:.6em}
+.mg-dhx.act{cursor:pointer;box-shadow:0 0 0 2px rgba(255,255,255,.15)}.mg-dhx.act:hover{transform:scale(1.08)}
+.mg-dhx.on{box-shadow:0 0 0 3px #ffcf4a,0 0 .8em #ffcf4a;transform:scale(1.12)}
+.mg-dhx.ban{filter:grayscale(1) brightness(.35)}.mg-dhx.ban:after{content:'⛔';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:1.1em}
+.mg-dhx.tk{filter:grayscale(1) brightness(.5);opacity:.5}
+.mg-dhx.dice{display:flex;align-items:center;justify-content:center;font-size:1.3em;background:#ddd;border-color:#fff}.mg-dhx.dice:not(.act){opacity:.4}
+.mg-dpk{flex:1;display:flex;align-items:center;gap:.4em;padding:.3em}.mg-dpk>div:last-child{display:flex;flex-direction:column;min-width:0}.mg-dpk b{font-size:.8em}.mg-dpk small{font-size:.7em;font-weight:900}
+.mg-dpkh{width:3.6em;height:3.6em;border-radius:.6em;background:#222 center/cover;border:2px solid #ffcf4a;flex:0 0 auto}
+.mg-dpan.done{border-color:#ffcf4a}
+.mg-dbar{display:flex;align-items:center;gap:.5em;height:4.2em}
+.mg-dbn{display:flex;gap:.2em}.mg-dbh{width:2em;height:2em;border-radius:.3em;background:rgba(79,179,255,.15) center/cover;border:1px solid rgba(79,179,255,.5);filter:grayscale(.7)}
+.mg-dbn.r .mg-dbh{background-color:rgba(255,90,90,.15);border-color:rgba(255,90,90,.5)}
+.mg-dmsg{flex:1;display:flex;align-items:center;gap:.6em;background:rgba(0,0,0,.55);border:2px solid #6c4bc8;border-radius:.8em;padding:.2em .7em;height:100%}
+.mg-dmsg b{font-size:1.15em}.mg-dmsg small{display:block;color:#cfc8ff;font-size:.72em}.mg-dmsg>div{display:flex;flex-direction:column}
+.mg-dmsg.ban{border-color:#4fb3ff}.mg-dmsg.pick{border-color:#ffcf4a}.mg-dmsg.wait{border-color:#ff5a5a}
+.mg-dtag{font-weight:900;font-style:italic;font-size:1.3em;padding:.1em .5em;border-radius:.4em;background:#1a5a9a}.mg-dmsg.pick .mg-dtag{background:#d9861a}.mg-dmsg.wait .mg-dtag{background:#9a1a2a}
+.mg-hero.clk{cursor:pointer}.mg-hero.clk:active{background:rgba(255,207,74,.08)}
+.mg-hd{flex:0 0 30%;display:flex;flex-direction:column;gap:.3em;min-width:0}
+.mg-hd .spl{width:100%;height:30vh;object-fit:cover;object-position:center 30%;border-radius:.8em;border:2px solid rgba(255,207,74,.5)}
+.mg-hdi{display:flex;flex-direction:column;gap:.2em}.mg-hdi>b{font-size:1.2em}.mg-hdi>small{color:#cfc8ff}
+.mg-hds{display:flex;flex-wrap:wrap;gap:.3em .7em;font-size:.8em;color:#cfc8ff}
+.mg-pr{display:flex;gap:.5em;align-items:stretch;margin-bottom:.35em}
+.mg-pt2{flex:0 0 5.2em;display:flex;flex-direction:column;justify-content:center}.mg-pt2 small{font-size:.65em;color:#a9a3cf}
+.mg-pks{flex:1;display:flex;gap:.3em;align-items:center}
+.mg-pk{flex:1;border:2px solid rgba(255,255,255,.15);border-radius:.6em;padding:.3em .5em;background:rgba(0,0,0,.25);display:flex;flex-direction:column;gap:.1em;position:relative;min-height:3.3em}
+.mg-pk b{font-size:.85em;color:#ffe08a}.mg-pk small{font-size:.72em;color:#cfc8ff}.mg-pk i{font-style:normal;font-size:.65em;font-weight:900;color:#5fd38a}
+.mg-pk.on{border-color:#5fd38a;background:rgba(95,211,138,.12)}.mg-pk.lock{opacity:.45}.mg-pk.lock i{color:#ccc}
+.mg-pk.pick{border-color:#ffcf4a;cursor:pointer;animation:mgglow 1.4s infinite}.mg-pk.pick i{color:#ffcf4a}
+@keyframes mgglow{50%{box-shadow:0 0 .7em rgba(255,207,74,.6)}}
+.mg-or{font-size:.7em;color:#a9a3cf;font-weight:900}
+.mg-skr{display:flex;gap:.6em;align-items:flex-start;padding:.35em 0;border-bottom:1px solid rgba(255,255,255,.07)}
+.mg-skt{flex:0 0 4.5em;font-size:.7em;font-weight:900;color:#ffcf4a;padding-top:.2em}.mg-skr>div{display:flex;flex-direction:column}.mg-skr small{color:#cfc8ff;font-size:.78em;line-height:1.35}
+.mg-eqs{display:flex;gap:.5em;margin-bottom:.5em}
+.mg-eq{flex:1;display:flex;align-items:center;gap:.4em;background:rgba(255,207,74,.12);border:2px solid #ffcf4a;border-radius:.6em;padding:.3em;position:relative;cursor:pointer;min-width:0}
+.mg-eq img{width:2.6em;height:2.6em}.mg-eq b{font-size:.8em;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mg-eq small{font-size:.7em;color:#ffe08a}.mg-eq i{position:absolute;top:.1em;right:.3em;font-style:normal;font-size:.7em}
+.mg-eq.empty{background:rgba(0,0,0,.2);border:2px dashed rgba(255,255,255,.25);justify-content:center;cursor:default}.mg-eq.empty span{font-size:1.4em;color:#888}
+.mg-eqg{display:grid;grid-template-columns:repeat(auto-fill,minmax(4.2em,1fr));gap:.35em}
+.mg-eqi{display:flex;flex-direction:column;align-items:center;gap:.1em;background:rgba(0,0,0,.25);border:2px solid rgba(255,255,255,.12);border-radius:.5em;padding:.25em;cursor:pointer;text-align:center}
+.mg-eqi img{width:2.6em;height:2.6em}.mg-eqi small{font-size:.6em;line-height:1.1}.mg-eqi.on{border-color:#ffcf4a;background:rgba(255,207,74,.15)}
 `;
 
 // ================= MANAGER MODE — DATA =================
@@ -3466,7 +3530,7 @@ MG.CLASSES=['tank','fighter','assassin','mage','mm','support'];
 MG.CLASS_N={tank:'Tank',fighter:'Fighter',assassin:'Assassin',mage:'Mage',mm:'Marksman',support:'Support'};
 // role weights (doc table) — used for lane rating and to bias starting attributes
 MG.LW={exp:{off:.25,def:.25,mec:.20,rfx:.15,frm:.15},jungle:{off:.25,def:.15,mec:.20,rfx:.15,frm:.25},mid:{off:.30,def:.10,mec:.30,rfx:.15,frm:.15},gold:{off:.30,def:.10,mec:.20,rfx:.15,frm:.25},roam:{off:.10,def:.35,mec:.20,rfx:.25,frm:.10}};
-MG.LANE_CLS={exp:[['fighter'],['tank']],jungle:[['assassin'],['fighter']],mid:[['mage'],['assassin','support']],gold:[['mm'],['assassin']],roam:[['tank','support'],['fighter','mage']]};
+MG.LANE_CLS={exp:[['fighter'],['tank']],jungle:[['assassin'],['fighter']],mid:[['mage'],['support']],gold:[['mm'],['mage']],roam:[['tank','support'],['fighter']]};
 MG.GRADES=['S','A','B','C','D','F'];
 MG.GROW_MUL={S:1.6,A:1.3,B:1.0,C:0.75,D:0.5,F:0.35};
 MG.ROLE_MUL={S:1.6,A:1.3,B:1.1,C:1.0,D:0.85,F:0.7};
@@ -3677,7 +3741,7 @@ MG.capSum=p=>MG.ATTR.reduce((s,a)=>s+p.cap[a],0);
 MG.laneRating=(p,lane)=>{lane=lane||p.lane;const w=MG.LW[lane];let s=0;for(const a of MG.ATTR)s+=p.at[a]*w[a];return s;};
 MG.laneGrade=v=>v>=120?'S':v>=100?'A':v>=80?'B':v>=60?'C':v>=40?'D':'E';
 MG.stage=p=>MG.STAGES[p.phase||0];
-MG.pool=p=>Object.keys(p.hero).filter(h=>MG.masteryTier(p.hero[h])>=2&&CH[h]);
+MG.pool=p=>Object.keys(p.hero).filter(h=>MG.masteryTier(p.hero[h])>=1&&CH[h]);
 MG.versatility=p=>{const s=new Set();for(const h of MG.pool(p))for(const c of MG.heroCls(h))s.add(c);return s.size;};
 MG.capGrade=v=>v>=140?'S+':v>=125?'S':v>=110?'A+':v>=95?'A':v>=85?'A−':v>=75?'B+':v>=65?'B':v>=55?'C':v>=45?'D':'F';
 MG.potClassOf=v=>v>=130?'Monster':v>=115?'Top':v>=90?'High':v>=60?'Solid':'Limited';
@@ -3715,7 +3779,7 @@ MG.genPlayer=function(lane,ctx){
  const rg={};const [pri,sec]=MG.LANE_CLS[lane];
  for(const c of MG.CLASSES){rg[c]=pri.includes(c)?MG.wpick({S:12,A:33,B:38,C:17}):sec.includes(c)?MG.wpick({A:14,B:34,C:36,D:16}):MG.wpick({B:8,C:28,D:36,F:28});}
  // hero pool
- const ids=MG.heroIds();const score=h=>{let s=0;for(const c of MG.heroCls(h)){const g=rg[c];s=Math.max(s,{S:6,A:4.5,B:3,C:1.5,D:0.6,F:0.3}[g]);}if(pri.some(c=>MG.heroCls(h).includes(c)))s*=2.2;return s;};
+ const ids=MG.heroIds();const lf=h=>{const c=MG.heroCls(h);return pri.includes(c[0])?6:pri.some(x=>c.includes(x))?3:sec.includes(c[0])?1.6:sec.some(x=>c.includes(x))?0.9:0.12;};const score=h=>{let s=0;for(const c of MG.heroCls(h)){const g=rg[c];s=Math.max(s,{S:6,A:4.5,B:3,C:1.5,D:0.6,F:0.3}[g]);}return s*lf(h);};
  const hero={};const bag=ids.slice();const take=()=>{const w={};for(const h of bag)w[h]=score(h);const h=MG.wpick(w);bag.splice(bag.indexOf(h),1);return h;};
  const nVet=Math.random()<(talent==='ready'?0.55:0.25)?1:0,nSk=MG.ri(talent==='ready'?3:2,talent==='ready'?4:3),nNov=MG.ri(2,4);
  for(let i=0;i<nVet;i++)hero[take()]=MG.ri(2000,2900);
@@ -3752,6 +3816,24 @@ MG.seenCap=(p,a,acc)=>MG.clamp(Math.round(p.cap[a]+p.seen[a]*(acc?0.2:1)),p.at[a
 MG.seenCls=(p,acc)=>{if(acc||p.seenCls<0.7)return p.potCls;const i=MG.POT_ORDER.indexOf(p.potCls);return MG.POT_ORDER[MG.clamp(i+(p.seenCls<0.85?-1:1),0,4)];};
 MG.mtOf=p=>MG.MT.find(t=>t.id===p.mt);
 MG.rtOf=p=>MG.RT.find(t=>t.id===p.rt);
+// ---------- hero mastery skill trees ----------
+MG.skName=(h,i)=>{const s=typeof INFO!=='undefined'&&INFO[h]&&INFO[h].sk;if(!s||!s[i])return ['Passive','Skill 1','Skill 2','Skill 3','Ultimate'][i];return s[i][0].replace(/^Passive\s*·\s*/,'');};
+MG.ROLE_PERK={tank:[{n:'Iron Frame',d:'Max HP +5%',fx:{hp:0.05}},{n:'Last Bastion',d:'Damage taken −6% while below 50% HP',fx:{lowdef:0.06}}],
+ fighter:[{n:'Battle Hunger',d:'Lifesteal +4%',fx:{ls:0.04}},{n:'Heavy Hands',d:'Basic attack damage +6%',fx:{bdmg:0.06}}],
+ assassin:[{n:'Shadow Step',d:'Movement speed +5%',fx:{spd:0.05}},{n:'Bloodthirst',d:'After a kill or assist: heal 8% max HP',fx:{kheal:0.08}}],
+ mage:[{n:'Arcane Focus',d:'Skill damage +4%',fx:{skdmg:0.04}},{n:'Mana Flow',d:'All skill cooldowns −5%',fx:{cdr:0.05}}],
+ mm:[{n:'Quick Draw',d:'Attack speed +6%',fx:{as:0.06}},{n:'Eagle Eye',d:'Crit chance +5%',fx:{crit:0.05}}]};
+MG.tree=h=>{const r=(typeof ROLE!=='undefined'&&ROLE[h])||'fighter',RP=MG.ROLE_PERK[r]||MG.ROLE_PERK.fighter,S=i=>MG.skName(h,i);
+ return [{t:1,br:[{n:S(1)+' Mastery',d:S(1)+' damage +6%',fx:{sd:{s1:0.06}}},{n:S(1)+' Rhythm',d:S(1)+' cooldown −10%',fx:{sc:{s1:0.10}}}]},
+  {t:2,one:RP[0]},
+  {t:3,br:[{n:S(2)+' Power',d:S(2)+' damage +7%',fx:{sd:{s2:0.07}}},{n:S(3)+' Flow',d:S(3)+' cooldown −12%',fx:{sc:{s3:0.12}}}]},
+  {t:4,one:RP[1]},
+  {t:5,br:[{n:S(4)+' Unleashed',d:S(4)+' damage +10%',fx:{sd:{ult:0.10}}},{n:S(4)+' Resolve',d:S(4)+' cooldown −12% and a shield worth 8% max HP when cast',fx:{sc:{ult:0.12},ush:0.08}}]}];};
+MG.pendingPerk=(p,h)=>{const tier=MG.masteryTier(p.hero[h]||0),ch=(p.tree&&p.tree[h])||{};return MG.tree(h).some(nd=>nd.br&&tier>=nd.t&&ch[nd.t]==null);};
+MG.autoPerks=p=>{p.tree=p.tree||{};for(const h in p.hero){const tier=MG.masteryTier(p.hero[h]);const ch=p.tree[h]=p.tree[h]||{};for(const nd of MG.tree(h))if(nd.br&&tier>=nd.t&&ch[nd.t]==null)ch[nd.t]=Math.random()<0.5?0:1;}};
+MG.perkFx=(p,h)=>{const tier=MG.masteryTier(p.hero[h]||0),ch=(p.tree&&p.tree[h])||{},fx={sd:{},sc:{}};
+ for(const nd of MG.tree(h)){if(tier<nd.t)continue;const node=nd.one||(ch[nd.t]!=null?nd.br[ch[nd.t]]:null);if(!node)continue;
+  for(const k in node.fx){const v=node.fx[k];if(typeof v==='object'){for(const s in v)fx[k][s]=(fx[k][s]||0)+v[s];}else fx[k]=(fx[k]||0)+v;}}return fx;};
 
 // ================= MANAGER MODE — UI (Stage 1) =================
 (function(){
@@ -3852,10 +3934,10 @@ function tabInfo(p){const mt=MG.mtOf(p),rt=MG.rtOf(p),ct=MG.CTRY[p.ct],stg=MG.st
  <div class="mg-sec">Routine trait</div><div class="mg-trait" data-a="tip" data-t="${esc(rt.n+' — '+rt.d)}">${icRT(rt)}<div><b>${rt.n}</b> ${rarTag(rt.r)}<small>${esc(rt.d)}</small></div></div></div></div>`;}
 function tabHero(p){const hs=Object.keys(p.hero).filter(h=>CH[h]).sort((a,b)=>p.hero[b]-p.hero[a]);
  const rows=hs.map(h=>{const e=p.hero[h],t=MG.masteryTier(e),nx=MG.MASTERY[t+1],pr=nx?(e-MG.MASTERY[t][1])/(nx[1]-MG.MASTERY[t][1]):1,f=heroFace(h);
-  return `<div class="mg-hero"><div class="mg-hf" style="${f?`background-image:url(${f})`:''}"></div><div><b>${esc(heroName(h))}</b><small>${MG.heroCls(h).map(c=>MG.CLASS_N[c]).join(' / ')}</small></div><div class="mg-mt" style="color:${MG.MAST_COL[t]}">${MG.MASTERY[t][0]}<i class="mg-bar"><em style="width:${pr*100}%;background:${MG.MAST_COL[t]}"></em></i><small>${fmt(e)}${nx?' / '+fmt(nx[1]):''} EXP</small></div></div>`;}).join('');
+  const det=S.save&&S.scr==='player',pend=det&&MG.pendingPerk(p,h);return `<div class="mg-hero ${det?'clk':''}" ${det?`data-a="hdet" data-k="${h}"`:''}><div class="mg-hf" style="${f?`background-image:url(${f})`:''}"></div><div><b>${esc(heroName(h))}${pend?' <span class="mg-bn">NEW PERK</span>':''}</b><small>${MG.heroCls(h).map(c=>MG.CLASS_N[c]).join(' / ')}${det?' · tap for details':''}</small></div><div class="mg-mt" style="color:${MG.MAST_COL[t]}">${MG.MASTERY[t][0]}<i class="mg-bar"><em style="width:${pr*100}%;background:${MG.MAST_COL[t]}"></em></i><small>${fmt(e)}${nx?' / '+fmt(nx[1]):''} EXP</small></div></div>`;}).join('');
  return `<div class="mg-kv mg-kv3"><span>Hero pool</span><b>${MG.pool(p).length}</b><span>Versatility</span><b>${MG.versatility(p)} class${MG.versatility(p)===1?'':'es'}</b></div>
  <div class="mg-sec">Class adaptation</div><div class="mg-rg">${MG.CLASSES.map(c=>`<div data-a="tip" data-t="${esc(MG.CLASS_N[c]+' '+p.rg[c]+': hero EXP ×'+MG.ROLE_MUL[p.rg[c]]+', '+MG.ROLE_FX[p.rg[c]])}"><small>${MG.CLASS_N[c]}</small>${gchip(p.rg[c])}</div>`).join('')}</div>
- <div class="mg-sec">Heroes <small class="mg-dim">(Skilled or higher = hero pool; below Skilled gives −3% stats)</small></div>${rows||'<div class="mg-dim">No hero experience yet.</div>'}`;}
+ <div class="mg-sec">Heroes <small class="mg-dim">(Novice or higher = hero pool; Novice heroes play with −3% stats)</small></div>${rows||'<div class="mg-dim">No hero experience yet.</div>'}`;}
 function tabPot(p){const a1=acc(),cls=MG.seenCls(p,a1),pc=MG.POT[cls],showCurve=a1||p.seenCls<0.4,cur=MG.CURVE[p.curve];
  const rows=MG.ATTR.map(a=>{const sc=MG.seenCap(p,a,a1);return `<tr><td>${MG.ATTR_N[a]}</td><td><b>${p.at[a]}</b></td><td data-a="tip" data-t="${esc('Growth '+p.grow[a]+': training and match EXP ×'+MG.GROW_MUL[p.grow[a]])}">${gchip(p.grow[a])} <small class="mg-dim">×${MG.GROW_MUL[p.grow[a]]}</small></td><td>${gchip(MG.capGrade(sc))} <b>~${sc}</b></td></tr>`;}).join('');
  return `<div class="mg-potl" style="border-color:${pc[2]};color:${pc[2]}">${cls} Potential</div>
@@ -3910,7 +3992,7 @@ SCR.obPick=()=>{const o=S.ob,p=o.cand[o.sel];
  return frame(topbar('Step 5 / 5 · Pick your first five',`<span class="mg-pill">🔄 Switches left: <b>${o.sw}</b> / ${SWITCHES}</span>`),
  `<div class="mg-pickl"><div class="mg-cslots">${slots}</div><div class="mg-pcard"><img src="${jersey(p.av,o.club)}"><div class="mg-pnick">${esc(p.nick)}</div><small>${MG.CTRY[p.ct][1]} ${MG.CTRY[p.ct][0]} · ${p.age} y.o.</small>
  <div class="mg-potl sm" style="border-color:${MG.POT[MG.seenCls(p,acc())][2]};color:${MG.POT[MG.seenCls(p,acc())][2]}">${MG.seenCls(p,acc())} Potential</div></div><div class="mg-panel scroll">${playerTabs(p,[['info','Basic info'],['hero','Hero pool'],['pot','Potential']])}</div></div>`,
- B('Back','obBack',{c:'gray'})+B('👕 Change look','look',{c:'purple'})+B(`🔄 Switch ${MG.LANE_N[p.lane]}`,'swap',{c:'blue',dis:o.sw<=0})+B('Done ✔','pickDone'));};
+ B('Back','obBack',{c:'gray'})+B(`🔄 Switch ${MG.LANE_N[p.lane]}`,'swap',{c:'blue',dis:o.sw<=0})+B('Done ✔','pickDone'));};
 // first meeting
 SCR.obMeet=()=>{const o=S.ob,ln=o.meet[o.mi];const pl=ln&&ln.p!=null?o.cand[ln.p]:null;
  const row=o.cand.map((c,i)=>`<div class="mg-mav ${pl&&ln.p===i?'on':''}"><img src="${jersey(c.av,o.club)}"><small>${esc(c.nick)}</small></div>`).join('');
@@ -3936,7 +4018,7 @@ SCR.roster=()=>{const sv=S.save,c=sv.club;const rows=sv.players.map(p=>{const mt
  return frame(hqTop(),`<div class="mg-sec">Roster · tap a player</div>${rows}`,B('◀ Back','hq',{c:'gray'}));};
 SCR.player=()=>{const sv=S.save,p=sv.players.find(x=>x.id===S.pl);if(!p){S.scr='roster';return SCR.roster();}
  return frame(hqTop(),`<div class="mg-pickl solo"><div class="mg-pcard"><img src="${jersey(p.av,sv.club)}"><div class="mg-pnick">${esc(p.nick)}</div><small>${MG.CTRY[p.ct][1]} ${MG.CTRY[p.ct][0]} · ${p.age} y.o.</small>${laneTag(p.lane)}</div><div class="mg-panel scroll">${playerTabs(p,[['info','Attributes'],['hero','Hero pool'],['stats','Match stats'],['pot','Potential']])}</div></div>`,
- B('◀ Back','roster',{c:'gray'})+B('👕 Change look','look',{c:'purple'})+B('Release','release',{c:'gray'}));};
+ B('◀ Back','roster',{c:'gray'})+B('Release','release',{c:'gray'}));};
 SCR.club=()=>{const c=S.edit;return frame(hqTop(),`<div class="mg-split"><div class="mg-bigav">${clubPreview(c)}</div><div class="mg-panel scroll">${logoEditor(c)}</div></div>`,B('Cancel','hq',{c:'gray'})+B('Save club ✔','clubSave'));};
 // ---------- render ----------
 function render(){if(!root)return;const sc=root.querySelector('.mg-body');const keep=sc&&S._keepScroll?sc.scrollTop:0;const pn=root.querySelector('.mg-panel.scroll');const keepP=pn&&S._keepScroll?pn.scrollTop:0;
@@ -4074,33 +4156,42 @@ function aiChoose(ti,type){const d=S.d,me=d.teams[ti],en=d.teams[1-ti];const av=
  if(type==='ban'){const sc=av.map(h=>[h,Math.max(...en.filter(p=>!d.picks[1-ti][p.id]).map(p=>canPlay(p).includes(h)?fit(p,h):0).concat([0]))+Math.random()*0.8]).sort((a,b)=>b[1]-a[1]);return {h:sc[0][0]};}
  let best=null;for(const p of me){if(d.picks[ti][p.id])continue;for(const h of canPlay(p).filter(h=>av.includes(h))){const v=fit(p,h)+Math.random()*0.6;if(!best||v>best.v)best={h,p:p.id,v};}}
  if(best)return best;const p=me.find(x=>!d.picks[ti][x.id]);return {h:rolePick(p),p:p.id,rnd:true};}
-// a player can only play heroes in his hero pool (Skilled or higher); if all are gone he gets a random hero for his role
+// a player can only play heroes in his hero pool (Novice or higher); if all are gone he gets a random hero for his role
 function canPlay(p){const pool=MG.pool(p);return pool.length?pool:Object.keys(p.hero).filter(h=>CH[h]).sort((a,b)=>p.hero[b]-p.hero[a]).slice(0,1);}
 function poolLeft(p){return canPlay(p).filter(h=>!taken(h));}
 function rolePick(p){const av=MG.heroIds().filter(h=>!taken(h));const pri=av.filter(h=>laneFit(h,p.lane)===2),sec=av.filter(h=>laneFit(h,p.lane)===1);const L=pri.length?pri:sec.length?sec:av;return MG.pick(L);}
-function draftStep(ti,h,pid,isRnd){const d=S.d,[type]=d.seq[d.i];if(type==='ban')d.bans[ti].push(h);else{d.picks[ti][pid]=h;if(isRnd){d.rnd=d.rnd||{};d.rnd[h]=1;}}d.i++;d.sel=null;if(ti===0)nextSlot();}
+function draftStep(ti,h,pid,isRnd){const d=S.d,[type]=d.seq[d.i];d.selP=null;if(type==='ban')d.bans[ti].push(h);else{d.picks[ti][pid]=h;if(isRnd){d.rnd=d.rnd||{};d.rnd[h]=1;}}d.i++;d.sel=null;if(ti===0)nextSlot();}
 function draftAuto(){const d=S.d;while(d.i<d.seq.length){const [type,t]=d.seq[d.i],ti=teamOfTurn(t);if(ti===0)return;const c=aiChoose(1,type);draftStep(1,c.h,c.p,c.rnd);}}
 let draftTimer=null;function draftRun(){clearTimeout(draftTimer);const d=S.d;if(!d||S.scr!=='draft')return;if(d.i>=d.seq.length){rr();return;}const [type,t]=d.seq[d.i];if(teamOfTurn(t)===1){draftTimer=setTimeout(()=>{if(S.scr!=='draft')return;const c=aiChoose(1,type);draftStep(1,c.h,c.p,c.rnd);rr();draftRun();},650);}}
 SCR.draft=()=>{const d=S.d,sv=S.save,o=clubById(S.m.opp),done=d.i>=d.seq.length,[type,t]=done?['',0]:d.seq[d.i],my=!done&&teamOfTurn(t)===0;
- const steps=d.seq.map(([ty,tt],i)=>`<i class="${ty} ${teamOfTurn(tt)===0?'us':'op'} ${i<d.i?'done':''} ${i===d.i?'cur':''}"></i>`).join('');
- const col=(ti)=>d.teams[ti].map(p=>{const h=d.picks[ti][p.id];const sug=ti===0&&!h?poolLeft(p).sort((a,b)=>fit(p,b)-fit(p,a)).slice(0,4):[];const noPool=ti===0&&!h&&!poolLeft(p).length;
-  return `<div class="mg-dp ${ti===0&&d.slot===p.id&&!done?'on':''}" ${ti===0&&!h?`data-a="dslot" data-k="${p.id}"`:''}>${faceDiv(jersey(p.av,ti?o:sv.club),'mg-df')}<div class="mg-dpi"><small>${MG.LANE_N[p.lane]}</small><b>${esc(p.nick)}</b><div class="mg-tops">${noPool?'<em class="mg-np">Pool gone → random</em>':''}${sug.map(x=>`<span class="mg-hf sm" style="background-image:url(${heroFace(x)});border-color:${MG.MAST_COL[MG.masteryTier(p.hero[x]||0)]}" data-a="dsel" data-k="${x}"></span>`).join('')}</div></div>${h?`<div class="mg-dh ${d.rnd&&d.rnd[h]?'rnd':''}" style="background-image:url(${heroFace(h)})"><small>${d.rnd&&d.rnd[h]?'Random':MG.MASTERY[MG.masteryTier(p.hero[h]||0)][0]}</small></div>`:'<div class="mg-dh empty"></div>'}</div>`;}).join('');
- const sp=d.teams[0].find(p=>p.id===d.slot);
- const ids=MG.heroIds().filter(h=>d.tab==='all'||MG.heroCls(h).includes(d.tab));
- const pickTurn=!done&&type==='pick'&&my,cp=pickTurn&&sp?canPlay(sp):null;
- const grid=ids.map(h=>{const bn=d.bans[0].includes(h)||d.bans[1].includes(h),pk=!bn&&taken(h),tier=sp?MG.masteryTier(sp.hero[h]||0):0,np=cp&&!cp.includes(h)&&!bn&&!pk;return `<div class="mg-dg ${bn?'ban':''} ${pk?'pick':''} ${np?'np':''} ${d.sel===h?'on':''}" ${bn||pk||np?'':`data-a="dsel" data-k="${h}"`} style="background-image:url(${heroFace(h)});${sp&&tier?`border-color:${MG.MAST_COL[tier]}`:''}"><small>${esc(heroName(h).split(' ')[0])}</small></div>`;}).join('');
- const bans=ti=>`<div class="mg-bans">${[0,1,2,3,4].map(i=>{const h=d.bans[ti][i];return `<span class="mg-hf sm ${h?'x':''}" style="${h?`background-image:url(${heroFace(h)})`:''}"></span>`;}).join('')}</div>`;
- const phase=done?'Draft complete':(my?'YOUR ':o.short+' ')+(type==='ban'?'BAN':'PICK')+(my&&type==='pick'&&sp?' for '+esc(sp.nick):'');
- return frame(`<div class="mg-top mg-dtop"><img class="mg-tlogo" src="${logoURL(sv.club,64)}">${bans(0)}<div class="mg-sp"></div><div class="mg-dph ${my?'my':''}"><b>${phase}</b><div class="mg-steps">${steps}</div></div><div class="mg-sp"></div>${bans(1)}<img class="mg-tlogo" src="${logoURL(o,64)}"></div>`,
- `<div class="mg-draft"><div class="mg-dcol">${col(0)}</div><div class="mg-dmid"><div class="mg-tabs sm">${['all'].concat(MG.CLASSES).map(k=>`<button class="${d.tab===k?'on':''}" data-a="dtab" data-k="${k}">${k==='all'?'All':MG.CLASS_N[k]}</button>`).join('')}</div><div class="mg-dgrid">${grid}</div></div><div class="mg-dcol">${col(1)}</div></div>`,
- (done?B('Start match ▶','launch'):(my&&type==='pick'&&sp&&!poolLeft(sp).length?B('🎲 Random '+MG.LANE_N[sp.lane]+' hero','drnd',{c:'blue'}):B('🎲 AI pick','dai',{c:'blue',dis:!my}))+B('⏩ Auto-draft rest','dall',{c:'purple'})+B((type==='ban'?'⛔ Ban':'✔ Lock')+(d.sel?' '+esc(heroName(d.sel).split(' ')[0]):''),'dlock',{dis:!my||!d.sel})));};
+ // step counter for "Ban 2" / "Pick 3"
+ let nth=0;if(!done)for(let k=0;k<=d.i;k++){const [ty,tt]=d.seq[k];if(ty===type&&teamOfTurn(tt)===teamOfTurn(t))nth++;}
+ const steps=d.seq.map(([ty,tt],k)=>`<i class="${ty} ${teamOfTurn(tt)===0?'us':'op'} ${k<d.i?'done':''} ${k===d.i?'cur':''}">${ty==='ban'?'B':'P'}</i>`).join('');
+ const banBox=ti=>`<div class="mg-dbn ${ti?'r':''}">${[0,1,2,3,4].map(k=>{const h=d.bans[ti][k];return `<span class="mg-dbh" style="${h?`background-image:url(${heroFace(h)})`:''}"></span>`;}).join('')}</div>`;
+ const panel=(p,ti)=>{const cl=ti?o:sv.club,h=d.picks[ti][p.id],pool=canPlay(p).slice().sort((a,b)=>(p.hero[b]||0)-(p.hero[a]||0));
+  const canPick=my&&type==='pick'&&ti===0&&!h,canBan=my&&type==='ban'&&ti===1;
+  const icons=pool.map(x=>{const bn=d.bans[0].includes(x)||d.bans[1].includes(x),tk=!bn&&taken(x)&&d.picks[ti][p.id]!==x,tier=MG.masteryTier(p.hero[x]||0);const act=(canPick||canBan)&&!bn&&!tk;
+   return `<div class="mg-dhx ${bn?'ban':''} ${tk?'tk':''} ${d.sel===x&&d.selP===p.id?'on':''} ${act?'act':''}" ${act?`data-a="${canPick?'dpick':'dban'}" data-k="${x}" data-p="${p.id}"`:''} style="background-image:url(${heroFace(x)});border-color:${MG.MAST_COL[tier]}" title="${esc(heroName(x))}"><small style="background:${MG.MAST_COL[tier]}">${MG.MASTERY[tier][0][0]}</small></div>`;}).join('');
+  const dice=ti===0&&!h?`<div class="mg-dhx dice ${canPick?'act':''}" ${canPick?`data-a="drnd" data-p="${p.id}"`:''}>🎲</div>`:'';
+  return `<div class="mg-dpan ${ti?'op':'us'} ${h?'done':''}"><div class="mg-dpt">${faceDiv(jersey(p.av,cl),'mg-df')}<b>${esc(p.nick)}</b><span class="mg-lane mg-l-${p.lane}">${MG.LANE_N[p.lane]}</span></div>
+   ${h?`<div class="mg-dpk"><div class="mg-dpkh" style="background-image:url(${heroFace(h)})"></div><div><b>${esc(heroName(h))}</b><small style="color:${d.rnd&&d.rnd[h]?'#c79bff':MG.MAST_COL[MG.masteryTier(p.hero[h]||0)]}">${d.rnd&&d.rnd[h]?'Random pick':MG.MASTERY[MG.masteryTier(p.hero[h]||0)][0]}</small></div></div>`:`<div class="mg-dpool">${dice}${icons||'<em class="mg-np">No hero pool</em>'}</div>`}</div>`;};
+ const msg=done?'Draft complete!':my?`Your turn to ${type==='ban'?'Ban':'Pick'} ${nth}`:`${esc(o.short)} is ${type==='ban'?'banning':'picking'}…`;
+ const legend=MG.MASTERY.map((m,k)=>`<span style="color:${MG.MAST_COL[k]}">${m[0][0]}=${m[0]}</span>`).slice(2).join(' ');
+ const hint=done?'Tap Start match when ready.':my?(type==='ban'?'Tap a hero in an enemy player\'s pool to ban it.':'Tap a hero in one of your players\' pools, or 🎲 for a random hero of that role.'):'';
+ return frame(`<div class="mg-top"><img class="mg-tlogo" src="${logoURL(sv.club,64)}"><div class="mg-title">${esc(sv.club.short)}</div><div class="mg-sp"></div><div class="mg-steps2">${steps}</div><div class="mg-sp"></div><div class="mg-title">${esc(o.short)}</div><img class="mg-tlogo" src="${logoURL(o,64)}"></div>`,
+ `<div class="mg-draft2"><div class="mg-drow">${d.teams[1].map(p=>panel(p,1)).join('')}</div>
+ <div class="mg-dbar">${banBox(0)}<div class="mg-dmsg ${my?(type==='ban'?'ban':'pick'):'wait'}"><span class="mg-dtag">${done?'DONE':type==='ban'?'BAN':'PICK'}</span><div><b>${msg}</b><small>${hint}</small><small class="mg-leg">${legend}</small></div></div>${banBox(1)}</div>
+ <div class="mg-drow">${d.teams[0].map(p=>panel(p,0)).join('')}</div></div>`,
+ (done?B('Start match ▶','launch'):B('🎲 AI choice','dai',{c:'blue',dis:!my})+B('⏩ Auto-draft rest','dall',{c:'purple'})+(d.sel&&my?B((type==='ban'?'⛔ Ban ':'✔ Pick ')+esc(heroName(d.sel).split(' ')[0]),'dlock'):'')));};
+ACT.dpick=d=>{const D=S.d;if(D.sel===d.k&&D.selP===d.p){D.slot=d.p;ACT.dlock();return;}D.sel=d.k;D.selP=d.p;D.slot=d.p;rr();};
+ACT.dban=d=>{const D=S.d;if(D.sel===d.k){ACT.dlock();return;}D.sel=d.k;D.selP=d.p;rr();};
 ACT.draft=()=>{draftNew();S.scr='draft';render();draftRun();};
 ACT.dtab=d=>{S.d.tab=d.k;rr();};
 ACT.dsel=d=>{if(!taken(d.k)){S.d.sel=d.k;rr();}};
 ACT.dslot=d=>{S.d.slot=d.k;S.d.sel=null;rr();};
 ACT.dlock=()=>{const d=S.d;if(!d.sel)return;const [type]=d.seq[d.i];if(type==='pick'&&!d.slot)return;if(type==='pick'){const p=d.teams[0].find(x=>x.id===d.slot);if(!canPlay(p).includes(d.sel)){toast(p.nick+' cannot play '+heroName(d.sel));return;}}draftStep(0,d.sel,d.slot);rr();draftRun();};
 ACT.dai=()=>{const d=S.d,[type]=d.seq[d.i];const c=aiChoose(0,type);if(type==='pick'&&d.slot){const p=d.teams[0].find(x=>x.id===d.slot);const av=poolLeft(p).sort((a,b)=>fit(p,b)-fit(p,a));if(av.length){c.h=av[0];c.rnd=false;}else{c.h=rolePick(p);c.rnd=true;}c.p=p.id;}draftStep(0,c.h,c.p,c.rnd);rr();draftRun();};
-ACT.drnd=()=>{const d=S.d,p=d.teams[0].find(x=>x.id===d.slot);if(!p)return;draftStep(0,rolePick(p),p.id,true);rr();draftRun();};
+ACT.drnd=a=>{const d=S.d,p=d.teams[0].find(x=>x.id===(a&&a.p||d.slot));if(!p)return;draftStep(0,rolePick(p),p.id,true);rr();draftRun();};
 ACT.dall=()=>{clearTimeout(draftTimer);const d=S.d;while(d.i<d.seq.length){const [type,t]=d.seq[d.i],ti=teamOfTurn(t);const c=aiChoose(ti,type);draftStep(ti,c.h,c.p,c.rnd);}rr();};
 // ---------- live match ----------
 const MM={on:false,speed:1,follow:0,skip:false};window.MGR2=MM;
@@ -4114,20 +4205,23 @@ function buildRoster(){const d=S.d,sv=S.save,o=clubById(S.m.opp),R=[];
 ACT.launch=()=>{const R=buildRoster();MM.roster=R;MM.on=true;MM.speed=1;MM.skip=false;MM.follow=0;
  MODE='match';MATCH_RANKED=false;DIFF=1;root.style.display='none';LOADS={roster:R.map((r,i)=>({team:r.team,ch:r.ch,lane:r.lane,name:r.name,who:i===0?'me':'bot',rank:0})),t:0,prog:{},tip:'Manager Mode: sit back and watch your team play.',started:false};for(const r of R)loadHero(r.ch);scene='loading';};
 const _startMatch2=startMatch;startMatch=function(id,coop){_startMatch2(id,coop);if(!MM.on)return;AUTOPLAY=true;const sv=S.save;
- for(const h of HEROES){if(h.isPlayer)h.spell=botSpell(h);h.isPlayer=false;h.dm=1;h.gm=1;h.react=DIFFS[1].react;h.sk=DIFFS[1].sk;const r=MM.roster.find(r=>r.team===h.team&&r.ch===h.ch);if(!r)continue;const p=playersOf(h.team===0?'me':S.m.opp).find(x=>x.id===r.pid);h.mgP=p;h.bname=p.nick;h.mg=playerMods(p,h.ch,h.team);h.mgT={};recalc(h);h.hp=h.maxhp;
+ for(const h of HEROES){if(h.isPlayer)h.spell=botSpell(h);h.isPlayer=false;h.dm=1;h.gm=1;h.react=DIFFS[1].react;h.sk=DIFFS[1].sk;const r=MM.roster.find(r=>r.team===h.team&&r.ch===h.ch);if(!r)continue;const p=playersOf(h.team===0?'me':S.m.opp).find(x=>x.id===r.pid);h.mgP=p;h.bname=p.nick;if(h.team===1)MG.autoPerks(p);h.mgK=MG.perkFx(p,h.ch);h.mg=playerMods(p,h.ch,h.team);h.mgT={};recalc(h);h.hp=h.maxhp;
   if(h.mg.trait==='head_start'){h.gold+=250;giveXp(h,xpNeed(1));}}
- PLAYER=HEROES.find(h=>h.team===0);P=PLAYER;MM.firstKill=false;hudShow();};
+ PLAYER=HEROES.find(h=>h.team===0);P=PLAYER;MM.firstKill=false;MM.free=false;MM.zoom=MM.zoom||0.8;applyZoom();SHOP.open=false;hudShow();};
+function applyZoom(){K=Math.max(1.3,H/195)*(MM.on?MM.zoom:1);}
+const _resize2=resize;resize=function(){_resize2();if(MM.on)applyZoom();};
 // ---- engine hooks ----
 const tr=(h,id)=>h&&h.mg&&h.mg.trait===id;
 const near=(h,team,r)=>HEROES.filter(u=>u!==h&&!u.dead&&u.team===team&&dist(u,h)<r);
 const _recalc2=recalc;recalc=function(h){_recalc2(h);if(!h||!h.mg||!MM.on)return;const g=h.mg,r=h.maxhp?h.hp/h.maxhp:1;
- let hp=g.hp;if(S.save&&h.team===0&&S.save.strategy==='split')hp-=0.02;h.maxhp=Math.round(h.maxhp*hp);h.max=h.maxhp;h.hp=Math.max(1,Math.round(h.maxhp*r));
+ const Kp=h.mgK||{};let hp=g.hp+(Kp.hp||0);if(S.save&&h.team===0&&S.save.strategy==='split')hp-=0.02;h.maxhp=Math.round(h.maxhp*hp);h.max=h.maxhp;h.hp=Math.max(1,Math.round(h.maxhp*r));
  const arm=g.arm*(tr(h,'thick_skin')?1.05:1)*(tr(h,'bulwark')?1.06:1)*(tr(h,'iron_will')?1.04:1);h.pd=Math.round(h.pd*arm);h.md=Math.round(h.md*arm);
- h._cdrI=h.sCdr;h.aspd=Math.min(2.4,h.aspd*(1+g.as));h.sSpd=(h.sSpd||0)+g.spd;h.ccRed=Math.min(0.6,(h.ccRed||0)+g.cc+(tr(h,'iron_will')?0.2:0));
+ h._cdrI=h.sCdr;h.aspd=Math.min(2.4,h.aspd*(1+g.as+(Kp.as||0)));h.sSpd=(h.sSpd||0)+g.spd+(Kp.spd||0);h.ls=(h.ls||0)+(Kp.ls||0);h.crit=Math.min(0.85,(h.crit||0)+(Kp.crit||0));h.ccRed=Math.min(0.6,(h.ccRed||0)+g.cc+(tr(h,'iron_will')?0.2:0));
  h.dm=g.dmg;const dm=h.dm;h.sMul=h.lvlMul*(1+h.paB/120)*dm;h.mMul=h.lvlMul*(1+h.mp/120)*dm;if(tr(h,'crit_showman'))h.crit=Math.min(0.85,h.crit+0.08);applyCdr(h);};
-function applyCdr(h){let c=(h._cdrI||0)+(h.mg?h.mg.cdr:0);if(tr(h,'overclock'))c+=0.12;if(tr(h,'steady_hands'))c+=0.04;if(h.mgT&&h.mgT.rallyT>gameT)c+=0.10;h.sCdr=Math.max(-0.2,Math.min(0.55,c));}
+function applyCdr(h){let c=(h._cdrI||0)+(h.mg?h.mg.cdr:0)+(h.mgK&&h.mgK.cdr||0);if(tr(h,'overclock'))c+=0.12;if(tr(h,'steady_hands'))c+=0.04;if(h.mgT&&h.mgT.rallyT>gameT)c+=0.10;h.sCdr=Math.max(-0.2,Math.min(0.55,c));}
 const _heroAtk2=heroAtk;heroAtk=function(s,t,dmg,basic,type){dmg=_heroAtk2(s,t,dmg,basic,type);if(!MM.on||!s.mg)return dmg;let m=1;const T=s.mgT||{},sv=S.save,mins=gameT/60;
  if(s.team===0&&sv){const st=sv.strategy;if(st==='early')m*=mins<10?1.04:0.98;if(st==='scale')m*=mins<12?0.98:mins>=15?1.04:1;if(st==='obj'&&(t.kind==='monster'||t.lord||t.kind==='turret'))m*=1.12;if(st==='split'&&t.kind==='turret')m*=1.15;}
+ const K=s.mgK;if(K){if(basic)m*=1+(K.bdmg||0);else{m*=1+(K.skdmg||0);const c=s.mgCast;if(c&&gameT-c.t<3)m*=1+(K.sd[c.k]||0);}}
  const id=s.mg.trait,th=t.kind==='hero';
  if(id==='battle_rhythm'){if(basic)T.br=Math.min(50,(T.br||0)+1);m*=1+(T.br||0)*0.002;}
  if(id==='crit_showman'&&s._lastCrit){T.cs=Math.min(20,(T.cs||0)+1);}
@@ -4148,7 +4242,7 @@ const _heroAtk2=heroAtk;heroAtk=function(s,t,dmg,basic,type){dmg=_heroAtk2(s,t,d
  if(th){for(const u of HEROES)if(!u.dead&&u.team===t.team&&u.mg&&u.mg.trait==='fearsome_presence'&&u!==t&&dist(u,s)<250){m*=0.95;break;}}
  return dmg*m;};
 const _heroDef2=heroDef;heroDef=function(t,dmg){dmg=_heroDef2(t,dmg);if(!MM.on||!t.mg)return dmg;let m=1;const T=t.mgT||{};
- if(t.team===0&&S.save&&S.save.strategy==='fight')m*=0.97;
+ if(t.team===0&&S.save&&S.save.strategy==='fight')m*=0.97;if(t.mgK&&t.mgK.lowdef&&t.hp/t.maxhp<0.5)m*=1-t.mgK.lowdef;
  for(const u of HEROES){if(u.dead||u.team!==t.team||!u.mg||dist(u,t)>200)continue;if(u!==t&&u.mg.trait==='bulwark')m*=0.92;if(u.mg.trait==='field_general'&&u!==t)m*=0.96;}
  if(tr(t,'fearsome_presence'));if(tr(t,'comeback_spirit')&&T.behind)m*=0.96;if(tr(t,'lane_dominator')&&T.ahead)m*=0.96;if(tr(t,'survivor')&&T.svT>gameT)m*=0.94;
  return dmg*m;};
@@ -4168,7 +4262,7 @@ function traitTick(dt){const teamGold=[0,0];for(const h of HEROES)teamGold[h.tea
   T.lg=h.gold;
   // kills / assists / deaths
   const k=h.k,a=h.a,d=h.d;if(T.k===undefined){T.k=k;T.a=a;T.d=d;}
-  if(k>T.k||a>T.a){const n=(k-T.k)+(a-T.a);if(id==='snowball')for(const s in h.cd)h.cd[s]=Math.max(0,h.cd[s]-1.5*n);if(id==='treasure_hunter')T.thT=gameT+30;if(id==='kill_streak')T.ks=(T.ks||0)+(k-T.k);
+  if(k>T.k||a>T.a){const n=(k-T.k)+(a-T.a);if(id==='snowball')for(const s in h.cd)h.cd[s]=Math.max(0,h.cd[s]-1.5*n);if(id==='treasure_hunter')T.thT=gameT+30;if(id==='kill_streak')T.ks=(T.ks||0)+(k-T.k);if(h.mgK&&h.mgK.kheal&&!h.dead)h.hp=Math.min(h.maxhp,h.hp+h.maxhp*h.mgK.kheal*n);
    if(!MM.firstKill&&k>T.k){MM.firstKill=true;if(id==='rally_cry')for(const u of HEROES)if(u.team===h.team&&u.mgT){u.mgT.rallyT=gameT+30;}}
    if(id==='rally_cry'&&!T.rcDone&&score[h.team]<=1){T.rcDone=true;for(const u of HEROES)if(u.team===h.team&&u.mgT)u.mgT.rallyT=gameT+30;}}
   if(d>T.d){if(id==='commander')T.cmDead=true;T.br=0;T.ks=0;}
@@ -4180,17 +4274,19 @@ function traitTick(dt){const teamGold=[0,0];for(const h of HEROES)teamGold[h.tea
    if(id==='clutch_player'&&T.clT>gameT)h.ls=Math.max(h.ls||0,0.06);
    if(id==='guardian_angel'&&!(T.gaCd>gameT)){const al=near(h,h.team,260).find(u=>u.hp/u.maxhp<0.4);if(al){al.shield=(al.shield||0)+al.maxhp*0.06;T.gaCd=gameT+40;}}
    if(id==='quick_recovery'&&gameT-(h.lastHurtT||-99)>5)h.hp=Math.min(h.maxhp,h.hp+h.maxhp*0.006*dt);}
+  {const K=h.mgK;if(K){T.cdp=T.cdp||{};for(const s of ['s1','s2','s3','ult']){const v=h.cd[s]||0;if(v>(T.cdp[s]||0)+0.5){if(K.sc[s])h.cd[s]=v*(1-K.sc[s]);if(s==='ult'&&K.ush)h.shield=(h.shield||0)+h.maxhp*K.ush;}T.cdp[s]=h.cd[s]||0;}}}
   if(id==='ult_engine'){const u=h.cd.ult||0;if(T.ult!==undefined&&u>T.ult+3){h.cd.ult=u*0.8;for(const s of ['s1','s2','s3'])h.cd[s]=Math.max(0,(h.cd[s]||0)-2);}T.ult=h.cd.ult;}
   if(id==='lords_call'&&!h.dead){for(const u of UNITS){if(u.kind==='monster'&&(u.mtype==='lord'||u.mtype==='turtle')&&u.dead&&u.respT>0&&u.respT<=20){const key=u.uid+'_'+Math.round(gameT-u.respT);if(T.lcKey!==key&&!(T.lcT>gameT)){T.lcKey=key;T.lcT=gameT+20;for(const s in h.cd)h.cd[s]=0;}}}}
   if(id==='lords_call'&&h.dead)T.lcT=0;
   if(id==='objective_focus'){const n=(OBJLOG||[]).filter(o=>o[2]===h.team&&/Lord|Chameleos/i.test(o[1])).length;T.of=Math.min(3,n);}
   if(id==='siege_expert'){const n=(OBJLOG||[]).filter(o=>o[2]===h.team&&/turret/i.test(o[1])).length;if(n>(T.seN||0)){T.seC=Math.min(3,(T.seC||0)+n-(T.seN||0));T.seN=n;}if(T.seC>0&&!(T.seT>gameT)&&h.target&&h.target.kind==='hero'){T.seC--;T.seT=gameT+8;const ks=['s1','s2','s3'].filter(s=>h.cd[s]>0);if(ks.length)h.cd[ks[0]]=0;}}
   applyCdr(h);}}
-const _update2=update;update=function(dt){if(!MM.on){_update2(dt);return;}const n=MM.speed||1;for(let i=0;i<n&&scene==='play';i++){_update2(dt);traitTick(dt);}if(scene==='play')followTick();};
+const _drawShop2=drawShop;drawShop=function(){if(!MM.on)_drawShop2();};
+const _update2=update;update=function(dt){if(!MM.on){_update2(dt);return;}SHOP.open=false;const n=MM.speed||1;for(let i=0;i<n&&scene==='play';i++){_update2(dt);traitTick(dt);}if(scene==='play')followTick();};
 // camera follow + HUD visibility
 function followHero(){const ours=HEROES.filter(h=>h.team===0);return ours[MM.follow]||ours[0];}
 function followTick(){let h=followHero();if(h&&h.dead){const al=HEROES.filter(u=>u.team===0&&!u.dead);if(al.length){MM.follow=HEROES.filter(u=>u.team===0).indexOf(al[0]);}}}
-const _camFollow2=camFollow;camFollow=function(dt){if(!MM.on){_camFollow2(dt);return;}const sv=PLAYER;PLAYER=followHero()||sv;try{_camFollow2(dt);}finally{PLAYER=sv;}};
+const _camFollow2=camFollow;camFollow=function(dt){if(!MM.on){_camFollow2(dt);return;}if(MM.free){const vw=W/K,vh=H/(K*ZS);camX=Math.max(-20,Math.min(MAP_W+20-vw,camX));camZ=Math.max(-40,Math.min(MAP_H+20-vh,camZ));return;}const sv=PLAYER;PLAYER=followHero()||sv;try{_camFollow2(dt);}finally{PLAYER=sv;}};
 const _hud2=hud;hud=function(){if(!MM.on){_hud2();return;}const sv=PLAYER;PLAYER=followHero()||sv;try{_hud2();}finally{PLAYER=sv;}};
 const _ui2=ui;ui=function(){if(!MM.on)_ui2();};
 const _dpo2=drawPlayOverlay;drawPlayOverlay=function(){if(!MM.on)_dpo2();};
@@ -4198,16 +4294,16 @@ const _goResult2=goResult;goResult=function(){if(!MM.on){_goResult2();return;}if
 // ---- HUD ----
 let hudEl=null,hudT=null;
 function hudShow(){if(!hudEl){hudEl=document.createElement('div');hudEl.id='mgHud';document.body.appendChild(hudEl);hudEl.addEventListener('click',e=>{const el=e.target.closest('[data-h]');if(!el)return;const k=el.dataset.h;
-  if(k==='spd'){MM.speed=+el.dataset.v;}else if(k==='f'){MM.follow=+el.dataset.v;}else if(k==='skip'){doSkip();}hudDraw();});}
+  if(k==='spd'){MM.speed=+el.dataset.v;}else if(k==='f'){MM.follow=+el.dataset.v;MM.free=false;}else if(k==='cam'){MM.free=!MM.free;}else if(k==='zo'){MM.zoom=Math.max(0.5,+(MM.zoom-0.1).toFixed(2));applyZoom();}else if(k==='zi'){MM.zoom=Math.min(1.2,+(MM.zoom+0.1).toFixed(2));applyZoom();}else if(k==='skip'){doSkip();}hudDraw();});}
  hudEl.style.display='flex';hudDraw();clearInterval(hudT);hudT=setInterval(hudDraw,500);}
 function hudHide(){if(hudEl)hudEl.style.display='none';clearInterval(hudT);}
 function hudDraw(){if(!hudEl||!MM.on)return;const ours=HEROES.filter(h=>h.team===0),c=S.save.club,o=clubById(S.m.opp);const mm=Math.floor(gameT/60),ss=Math.floor(gameT%60);
  hudEl.innerHTML=`<div></div>
  <div class="mh-f">${ours.map((h,i)=>`<div class="mh-p ${i===MM.follow?'on':''} ${h.dead?'dead':''}" data-h="f" data-v="${i}" style="background-image:url(${heroFace(h.ch)})"><small>${esc(h.bname)}</small><i>${h.k}/${h.d}/${h.a}</i></div>`).join('')}</div>
- <div class="mh-b">${[1,2,4,8].map(v=>`<button class="${MM.speed===v?'on':''}" data-h="spd" data-v="${v}">${v}×</button>`).join('')}<button class="skip" data-h="skip">⏭ Skip</button></div>${MM.skip?'<div class="mh-sim">Simulating the rest of the match…</div>':''}`;}
+ <div class="mh-b"><button class="${MM.free?'on':''}" data-h="cam">${MM.free?'🎥 Free cam':'🎯 Follow'}</button><button data-h="zo">🔍−</button><button data-h="zi">🔍+</button>${[1,2,4,8].map(v=>`<button class="${MM.speed===v?'on':''}" data-h="spd" data-v="${v}">${v}×</button>`).join('')}<button class="skip" data-h="skip">⏭ Skip</button></div>${MM.skip?'<div class="mh-sim">Simulating the rest of the match…</div>':''}`;}
 function doSkip(){if(MM.skip)return;MM.skip=true;MM.speed=1;hudDraw();const step=()=>{if(!MM.on||scene!=='play'){if(scene==='end'){goResult();}return;}const t0=performance.now();while(scene==='play'&&performance.now()-t0<40){_update2(1/30);traitTick(1/30);}setTimeout(step,0);};step();}
 // ---------- after match ----------
-function matchEnd(){hudHide();const win=winner===0,dur=Math.round(gameT),sv=S.save,o=clubById(S.m.opp);
+function matchEnd(){hudHide();MM.on=false;applyZoom();MM.on=true;const win=winner===0,dur=Math.round(gameT),sv=S.save,o=clubById(S.m.opp);
  const rows=HEROES.map(h=>({team:h.team,ch:h.ch,pid:h.mgP&&h.mgP.id,nick:h.bname,k:h.k,d:h.d,a:h.a,lvl:h.lvl,gold:Math.round((h.spent||0)+h.gold),dmg:Math.round(h.st_dmg||0),taken:Math.round(h.st_taken||0),heal:Math.round(h.st_heal||0),tower:Math.round(h.st_tower||0),items:(h.items||[]).slice(),sc:heroScore(h,h.team===winner)}));
  const msc=Math.max(1,...rows.map(r=>r.sc));for(const r of rows)r.rt=Math.round(Math.max(1,Math.min(10,3+r.sc/msc*7*(r.team===winner?1:0.88)))*10)/10;
  for(const t of [0,1]){const tr=rows.filter(r=>r.team===t),tk=Math.max(1,score[t]);for(const r of tr)r.kp=Math.round((r.k+r.a)/tk*100);}
@@ -4218,7 +4314,7 @@ function addAttrExp(p,exp){const lw=MG.LW[p.lane],cap=MG.stage(p)[1],gained={};f
   const cost=v=>50*(v<30?1:v<60?2:v<90?3:v<110?5:v<130?8:12);let n=0;while(p.ex[a]>=cost(p.at[a])&&p.at[a]<Math.min(p.cap[a],cap)){p.ex[a]-=cost(p.at[a]);p.at[a]++;n++;}if(p.at[a]>=Math.min(p.cap[a],cap))p.ex[a]=Math.min(p.ex[a],cost(p.at[a]));gained[a]=n;}return gained;}
 function applyRewards(g){const sv=S.save,cp=sv.comp,C=COMPS[cp.id],o=clubById(S.m.opp);const rep=[];
  for(const r of g.rows){const mine=r.team===0,p=playersOf(mine?'me':S.m.opp).find(x=>x.id===r.pid);if(!p)continue;
-  p.stats.mp++;if(r.team===winner)p.stats.w++;p.stats.k+=r.k;p.stats.d+=r.d;p.stats.a+=r.a;if(r.mvp||r.svp)p.stats.mvp+=r.mvp?1:0;
+  p.stats.mp++;if(r.team===winner)p.stats.w++;p.hs=p.hs||{};const hs=p.hs[r.ch]=p.hs[r.ch]||{mp:0,w:0,k:0,d:0,a:0};hs.mp++;if(r.team===winner)hs.w++;hs.k+=r.k;hs.d+=r.d;hs.a+=r.a;p.stats.k+=r.k;p.stats.d+=r.d;p.stats.a+=r.a;if(r.mvp||r.svp)p.stats.mvp+=r.mvp?1:0;
   const before=MG.ovr(p),mt0=MG.masteryTier(p.hero[r.ch]||0);
   const exp=(r.team===winner?70:50)+r.rt*4+(r.mvp?20:0);const gained=addAttrExp(p,exp*(sv.asst.spec==='trainer'&&mine?1.05:1));
   const cls=MG.heroCls(r.ch),rg=cls.map(c=>p.rg[c]).sort((a,b)=>MG.GRADES.indexOf(a)-MG.GRADES.indexOf(b))[0]||'C';const hx=Math.round((60+Math.min(80,r.rt*8))*MG.ROLE_MUL[rg]*(p.rt==='hero_fan'?1.2:1)*(mine&&sv.asst.spec==='analyst'?1.05:1));p.hero[r.ch]=(p.hero[r.ch]||0)+hx;
@@ -4276,6 +4372,49 @@ ACT.talkDone=()=>{const ev=S.rep.ev;S.scr=ev==='promoted'?'promo':ev==='secured'
 SCR.secured=()=>`<div class="mg-banner" data-a="comp"><img src="${logoURL(S.save.club,256)}"><div class="mg-bt"><small>VIEWER SUPPORT ${Math.round(S.save.comp.vsr)}%</small><h1>Promotion secured</h1><h2>IN ADVANCE!</h2><p>Massive fan support! Enjoy the rest of the series.</p></div><div class="mg-tap">Tap to continue</div></div>`;
 SCR.promo=()=>`<div class="mg-banner gold" data-a="comp"><img src="${logoURL(S.save.club,256)}"><div class="mg-bt"><small>PROMOTED</small><h1>${COMPS[S.save.comp.id].next}</h1><h2>LEAGUE UP!</h2><p>+$3,000 · +30 Club Coins · League play arrives in Stage 3.</p></div><div class="mg-tap">Tap to continue</div></div>`;
 SCR.failed=()=>`<div class="mg-banner" data-a="comp"><img src="${logoURL(S.save.club,256)}"><div class="mg-bt"><small>SPLIT OVER</small><h1>Not promoted</h1><h2>NEXT TIME!</h2><p>Viewer support ${Math.round(S.save.comp.vsr)}% — the promotion line was ${COMPS[S.save.comp.id].thr}%.</p></div><div class="mg-tap">Tap to continue</div></div>`;
+
+// free camera: drag to pan (switches to free cam automatically)
+(function(){let drag=null;addEventListener('pointerdown',e=>{if(!MM.on||scene!=='play'||e.target.closest&&e.target.closest('#mgHud .mh-b,#mgHud .mh-f'))return;drag={x:e.clientX,y:e.clientY,moved:false};});
+ addEventListener('pointermove',e=>{if(!drag||!MM.on)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!drag.moved&&Math.hypot(dx,dy)<8)return;drag.moved=true;MM.free=true;camX-=dx/K;camZ-=dy/(K*ZS);drag.x=e.clientX;drag.y=e.clientY;});
+ addEventListener('pointerup',()=>{if(drag&&drag.moved)hudDraw();drag=null;});addEventListener('pointercancel',()=>{drag=null;});})();
+
+// skill casts: remember the last skill for damage attribution
+const _itemCast2=itemCast;itemCast=function(h,k){if(MM.on&&h&&h.mg&&k!=='atk')h.mgCast={k,t:gameT};return _itemCast2(h,k);};
+// equip plan: planned items are bought right after boots / blessing
+const _heroBuild2=heroBuild;heroBuild=function(h){let b=_heroBuild2(h);if(!MM.on||!h.mgP||!h.mgP.plan)return b;const pl=(h.mgP.plan[h.ch]||[]).filter(k=>IT[k]);if(!pl.length)return b;
+ const n=b.length;b=b.filter(k=>!pl.includes(k));let at=0;for(let i=0;i<b.length;i++){const c=IT[b[i]]&&IT[b[i]].cat;if(c==='mov'||c==='jg'||c==='rm')at=i+1;else break;}b.splice(at,0,...pl);
+ while(b.length>Math.max(n,6)){let j=-1;for(let i=b.length-1;i>=0;i--){const c=IT[b[i]]&&IT[b[i]].cat;if(!pl.includes(b[i])&&c!=='mov'&&c!=='jg'&&c!=='rm'){j=i;break;}}if(j<0)break;b.splice(j,1);}return b;};
+// ---------- hero detail (skill tree · skills · equip plan) ----------
+const ICU={};function itemIconURL(k){if(ICU[k])return ICU[k];const it=IT[k];if(!it)return '';const n=it.ic;let img=null,m=null;if(typeof ICON2_MAP!=='undefined'&&ICON2_MAP[icon2Key(n)]){img=ICIMG2;m=ICON2_MAP[icon2Key(n)];}else if(ICON_MAP[n]){img=ICIMG;m=ICON_MAP[n];}
+ if(!img||!img.complete||!img.naturalWidth)return '';const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(img,m[0],m[1],m[2],m[3],0,0,64,64);return ICU[k]=c.toDataURL();}
+const PLAN_ITEMS=()=>Object.keys(IT).filter(k=>IT[k].t===3&&['atk','mag','def'].includes(IT[k].cat));
+const itDesc=k=>{const it=IT[k];return it.n+' ('+it.c+' gold): '+Object.keys(it.st||{}).map(s=>statLine(s,it.st[s])).join(', ')+(it.d?' — '+it.d:'');};
+ACT.hdet=d=>{S.hid=d.k;S.htab='tree';S.hcat=null;S.scr='hero';render();};
+SCR.hero=()=>{const sv=S.save,p=sv.players.find(x=>x.id===S.pl),h=S.hid;if(!p||!CH[h]){S.scr='player';return SCR.player();}
+ const e=p.hero[h]||0,t=MG.masteryTier(e),nx=MG.MASTERY[t+1],pr=nx?(e-MG.MASTERY[t][1])/(nx[1]-MG.MASTERY[t][1]):1,cls=MG.heroCls(h),hs=(p.hs&&p.hs[h])||{mp:0,w:0,k:0,d:0,a:0};
+ const rg=cls.map(c=>p.rg[c]).sort((a,b)=>MG.GRADES.indexOf(a)-MG.GRADES.indexOf(b))[0]||'C';
+ let body='';
+ if(S.htab==='tree'){const ch=(p.tree&&p.tree[h])||{};body=MG.tree(h).map(nd=>{const open=t>=nd.t,tn=MG.MASTERY[nd.t][0];
+   const card=(n,i)=>{const on=nd.one?open:ch[nd.t]===i,pick=nd.br&&open&&ch[nd.t]==null;return `<div class="mg-pk ${on?'on':''} ${open?'':'lock'} ${pick?'pick':''}" ${nd.br&&open&&ch[nd.t]==null?`data-a="perk" data-t="${nd.t}" data-k="${i}"`:''}><b>${esc(n.n)}</b><small>${esc(n.d)}</small>${on?'<i>✔ Active</i>':pick?'<i>Tap to choose</i>':!open?'<i>🔒</i>':''}</div>`;};
+   return `<div class="mg-pr"><div class="mg-pt2" style="color:${MG.MAST_COL[nd.t]}"><b>${tn}</b><small>${fmt(MG.MASTERY[nd.t][1])} EXP</small><small>${nd.br?'Choose 1':'Auto'}</small></div><div class="mg-pks">${nd.one?card(nd.one,0):nd.br.map(card).join('<span class="mg-or">or</span>')}</div></div>`;}).join('')+
+   `<div class="mg-row" style="margin-top:.4em">${B('↺ Reset choices (20 T)','perkReset',{c:'gray',dis:!Object.keys(ch).length||sv.tp<20})}<span class="mg-dim">Each perk is worth about 3–10%. Bonuses apply in every match with this hero.</span></div>`;}
+ else if(S.htab==='skills'){const sk=(INFO[h]&&INFO[h].sk)||[];body=sk.map((s,i)=>`<div class="mg-skr"><span class="mg-skt">${['Passive','Skill 1','Skill 2','Skill 3','Ultimate'][i]||''}</span><div><b>${esc(s[0].replace(/^Passive\s*·\s*/,''))}</b><small>${esc(s[1])}</small></div></div>`).join('');}
+ else{const plan=(p.plan&&p.plan[h])||[],cat=S.hcat||((HERO_DT[h]==='magic'||ROLE[h]==='mage')?'mag':ROLE[h]==='tank'?'def':'atk');
+  const slots=[0,1,2].map(i=>{const k=plan[i];return k?`<div class="mg-eq" data-a="eqDel" data-k="${k}"><img src="${itemIconURL(k)}"><b>${esc(IT[k].n)}</b><small>💰 ${IT[k].c}</small><i>✕</i></div>`:`<div class="mg-eq empty"><span>+</span><small>Empty</small></div>`;}).join('');
+  const list=PLAN_ITEMS().filter(k=>IT[k].cat===cat).map(k=>`<div class="mg-eqi ${plan.includes(k)?'on':''}" data-a="eqAdd" data-k="${k}" title="${esc(IT[k].n)}"><img src="${itemIconURL(k)}"><small>${esc(IT[k].n)}</small></div>`).join('');
+  body=`<div class="mg-sec">Equip plan ${plan.length}/3 <small class="mg-dim">— the AI buys these right after boots</small></div><div class="mg-eqs">${slots}</div>
+  <div class="mg-tabs sm">${[['atk','Attack'],['mag','Magic'],['def','Defense']].map(([k,n])=>`<button class="${cat===k?'on':''}" data-a="eqCat" data-k="${k}">${n}</button>`).join('')}</div><div class="mg-eqg">${list}</div><div class="mg-tip" id="mgTip">Tap an item to add it to the plan. Tap a planned item to remove it.</div>`;}
+ return frame(hqTop(),`<div class="mg-pickl solo"><div class="mg-hd"><img class="spl" src="${SPLASH[h]||''}"><div class="mg-hdi"><b>${esc(heroName(h))}</b><small>${cls.map(c=>MG.CLASS_N[c]).join(' / ')} · ${esc(p.nick)}</small>
+  <div class="mg-mt" style="color:${MG.MAST_COL[t]}">${MG.MASTERY[t][0]}<i class="mg-bar"><em style="width:${pr*100}%;background:${MG.MAST_COL[t]}"></em></i><small>${fmt(e)}${nx?' / '+fmt(nx[1]):''} EXP</small></div>
+  <div class="mg-hds"><span>Adaptation ${gchip(rg)}</span><span>Matches ${hs.mp}</span><span>Win ${hs.mp?Math.round(hs.w/hs.mp*100):0}%</span><span>KDA ${((hs.k+hs.a)/Math.max(1,hs.d)).toFixed(1)}</span></div></div></div>
+  <div class="mg-panel scroll"><div class="mg-tabs">${[['tree','Skill tree'],['skills','Skills'],['equip','Equip plan']].map(([k,n])=>`<button class="${S.htab===k?'on':''}" data-a="htab" data-k="${k}">${n}${k==='tree'&&MG.pendingPerk(p,h)?' ❗':''}</button>`).join('')}</div>${body}</div></div>`,B('◀ Back','pl2',{c:'gray'}));};
+ACT.htab=d=>{S.htab=d.k;rr();};ACT.eqCat=d=>{S.hcat=d.k;rr();};
+ACT.pl2=()=>{S.tab='hero';S.scr='player';render();};
+const curP=()=>S.save.players.find(x=>x.id===S.pl);
+ACT.perk=d=>{const p=curP();p.tree=p.tree||{};const ch=p.tree[S.hid]=p.tree[S.hid]||{};ch[+d.t]=+d.k;persist();rr();};
+ACT.perkReset=()=>{const p=curP();if(S.save.tp<20)return;S.save.tp-=20;if(p.tree)delete p.tree[S.hid];persist();toast('Branches reset (−20 T)');rr();};
+ACT.eqAdd=d=>{const p=curP();p.plan=p.plan||{};const pl=p.plan[S.hid]=p.plan[S.hid]||[];const i=pl.indexOf(d.k);if(i>=0)pl.splice(i,1);else{if(pl.length>=3){toast('The plan holds 3 items. Remove one first.');return;}pl.push(d.k);}persist();rr();const t=document.getElementById('mgTip');if(t){t.textContent=itDesc(d.k);t.classList.add('on');}};
+ACT.eqDel=d=>{const p=curP();const pl=(p.plan&&p.plan[S.hid])||[];const i=pl.indexOf(d.k);if(i>=0)pl.splice(i,1);persist();rr();};
 
 })();
 // ================= MONSTERS: Chameleos (turtle) & Dragon line (lord) =================
@@ -4961,7 +5100,7 @@ function hud(){const mw=Math.round(H*0.66),mh=Math.round(mw*MAP_H/MAP_W),mx=8,my
   const isz=H*0.075;for(let i=0;i<6;i++){const x=px-H*0.6+i*(isz+H*0.022),y=py+H*0.07;ctx.fillStyle='rgba(255,255,255,0.08)';ctx.fillRect(x,y,isz,isz);ctx.strokeStyle='rgba(255,255,255,0.25)';ctx.strokeRect(x,y,isz,isz);
     const it=p.items[i];if(it){itIcon(it,x+isz/2,y+isz/2,isz-2);if(p.bless&&p.bless.rm&&IT[it].cat==='mov')itIcon(p.bless.rm,x+isz*0.82,y+isz*0.18,isz*0.5);ctx.textAlign='right';ctx.textBaseline='top';}}
   if(p.bless&&p.bless.jg){const bx=px-H*0.6+6*(isz+H*0.022)-isz*0.2,by=py+H*0.07-isz*0.25;itIcon(p.bless.jg,bx,by,isz*0.55);}
-  {const r=H*0.045,bx=px-H*0.62-r-6,by=py+r*0.9;ctx.beginPath();ctx.arc(bx,by,r,0,7);ctx.fillStyle='rgba(120,70,10,0.85)';ctx.fill();ctx.strokeStyle='#ffd54a';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#fff';ctx.font=`900 ${Math.round(r*0.95)}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('🛒',bx,by+1);HITS.push({x:bx-r,y:by-r,w:r*2,h:r*2,fn:()=>{SHOP.open=true;if(!SHOP.sel)SHOP.sel=quickBuyId(p);}});
+  if(!(window.MGR2&&MGR2.on)){const r=H*0.045,bx=px-H*0.62-r-6,by=py+r*0.9;ctx.beginPath();ctx.arc(bx,by,r,0,7);ctx.fillStyle='rgba(120,70,10,0.85)';ctx.fill();ctx.strokeStyle='#ffd54a';ctx.lineWidth=2;ctx.stroke();ctx.fillStyle='#fff';ctx.font=`900 ${Math.round(r*0.95)}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('🛒',bx,by+1);HITS.push({x:bx-r,y:by-r,w:r*2,h:r*2,fn:()=>{SHOP.open=true;if(!SHOP.sel)SHOP.sel=quickBuyId(p);}});
     const q=quickBuyId(p);if(q&&!p.dead){const qy=by+r*2.4,ok=!canBuy(p,q),cost=itemCost(p,q).cost;ctx.save();ctx.globalAlpha=ok?1:0.55;itIcon(q,bx,qy,r*2);ctx.restore();ctx.beginPath();ctx.arc(bx,qy,r,0,7);ctx.strokeStyle=ok?'#ffd54a':'rgba(255,255,255,0.4)';ctx.lineWidth=ok?2.5:1.5;ctx.stroke();ctx.fillStyle='rgba(0,0,0,0.7)';ctx.fillRect(bx-r,qy+r*0.6,r*2,r*0.62);ctx.fillStyle=ok?'#ffd54a':'#ccc';ctx.font=`800 ${Math.round(r*0.5)}px system-ui`;ctx.fillText(cost,bx,qy+r*0.92);HITS.push({x:bx-r,y:qy-r,w:r*2,h:r*2,fn:()=>{if(!canBuy(p,q))shopBuy(q);else{SHOP.open=true;SHOP.sel=q;}}});}}
   if(toastT>0){ctx.globalAlpha=Math.min(1,toastT*2);ctx.textAlign='center';ctx.textBaseline='middle';ctx.font=`800 ${Math.round(H*0.045)}px system-ui`;const tw=ctx.measureText(toastTxt).width+24;ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(W/2-tw/2,H*0.68-H*0.035,tw,H*0.07);ctx.fillStyle='#fff';ctx.fillText(toastTxt,W/2,H*0.68);ctx.globalAlpha=1;}
   if(p.dead){ctx.fillStyle=SPEC.free?'rgba(0,0,0,0.15)':'rgba(0,0,0,0.45)';ctx.fillRect(0,0,W,H);ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#fff';ctx.font=`900 ${Math.round(H*0.08)}px system-ui`;ctx.fillText('Respawning in '+Math.ceil(p.respawnT),W/2,H*0.45);ctx.font=`700 ${Math.round(H*0.032)}px system-ui`;ctx.fillStyle='rgba(255,255,255,0.8)';ctx.fillText(SPEC.free?'Spectating — camera returns when you respawn':'Drag the screen or tap the minimap to watch the fight',W/2,H*0.53);}
