@@ -3770,6 +3770,9 @@ i.tC,i.tB,i.tA{font-style:normal;font-weight:900;padding:0 .4em;border-radius:.3
 .mg-news{display:flex;flex-direction:column;gap:.3em}.mg-nw{display:flex;gap:.6em;align-items:flex-start;background:rgba(255,255,255,.06);border-left:3px solid #8a7bd8;border-radius:.4em;padding:.3em .6em}.mg-nw.club{border-left-color:#ffd35a}.mg-nw.transfer{border-left-color:#4fb3ff}
 .mg-nwi{font-size:1.4em}.mg-nw b{display:block;font-size:.9em}.mg-nw small{display:block;font-size:.75em;color:#d8ccff}.mg-nw i{display:block;font-size:.65em;color:#a99ccc;font-style:normal}
 .mg-rrow.cap{border-color:#ffd35a;background:rgba(255,211,90,.08)}
+.mg-afx{grid-column:1/-1;font-size:.62em;color:#9fe8b8;margin:-.15em 0 .1em}
+.mg-fog{font-size:.72em;background:rgba(79,179,255,.12);border:1px dashed #4fb3ff;border-radius:.4em;padding:.2em .5em;margin-bottom:.3em;color:#cfe8ff}
+.mg-ln{font-style:normal;font-size:.8em;color:#ffd35a;margin-right:.15em}
 `;
 
 // ================= MANAGER MODE — DATA =================
@@ -4475,10 +4478,10 @@ ACT.dall=()=>{clearTimeout(draftTimer);const d=S.d;while(d.i<d.seq.length){const
 // ---------- live match ----------
 const MM={on:false,speed:1,follow:0,skip:false};window.MGR2=MM;
 function attrPct(v,lo,hi){return v<60?(v-60)/50*lo:(v-60)/90*hi;}   // linear from neutral 60
-function playerMods(p,ch,ti){const o=attrPct(p.at.off,0.10,0.18),df=attrPct(p.at.def,0.10,0.18),mc=attrPct(p.at.mec,0.07,0.10),rf=attrPct(p.at.rfx,0.05,0.08),fm=attrPct(p.at.frm,0.10,0.20);
+function playerMods(p,ch,ti){const at=p.at;
  const rg=Math.max(...MG.heroCls(ch).map(c=>({S:3,A:2,B:1}[p.rg[c]]||0)))/100;const mast=MG.masteryTier(p.hero[ch]||0)<2?-0.03:0;
  const mor=p.morale>80?0.03:p.morale<30?-0.05:0;const pers=(p.pers.includes('selfish')?0.03:0)+(p.focus?0.05:0);const gen=rg+mast+mor+pers;
- return {dmg:1+o+gen,hp:1+df+gen,arm:1+df,cdr:mc,as:mc*0.6,spd:rf,cc:p.at.rfx>60?Math.min(0.12,(p.at.rfx-60)/90*0.12):0,gold:1+fm,xp:1+fm*0.5,traits:[p.mt].concat(p.mts||[])};}
+ return {dmg:1+at.off*0.0015+gen,hp:1+at.def*0.001+gen,arm:1+at.def*0.001,cdr:at.mec*0.0008,as:at.mec*0.0005,spd:at.rfx*0.0006,cc:Math.min(0.15,at.rfx*0.0006),gold:1+at.frm*0.0012,xp:1+at.frm*0.0006,traits:[p.mt].concat(p.mts||[])};}
 function buildRoster(){const d=S.d,sv=S.save,o=clubById(S.m.opp),R=[];
  for(const ti of [0,1])for(const p of d.teams[ti])R.push({team:ti,ch:d.picks[ti][p.id],lane:LANE2ENG[p.lane],name:p.nick,who:'bot',rank:0,pid:p.id});return R;}
 ACT.launch=()=>{const R=buildRoster();MM.roster=R;MM.on=true;MM.speed=1;MM.skip=false;MM.follow=0;
@@ -5846,6 +5849,76 @@ SCR.newsv=()=>{const sv=S.save,f=S.nwF;const L=(sv.news||[]).slice().reverse().f
  <div class="mg-news">${L.map(n=>`<div class="mg-nw ${n.type}"><div class="mg-nwi">${n.ic}</div><div><b>${esc(n.title)}</b>${n.body?`<small>${esc(n.body)}</small>`:''}<i>Year ${n.y} · ${MONTHS[n.m-1]} · Week ${n.w}</i></div></div>`).join('')||'<div class="mg-note">Nothing here yet.</div>'}</div>`,B('◀ Back','nwBack',{c:'gray'}));};
 ACT.nwF=d=>{S.nwF=d.k;rr();};ACT.nwBack=()=>{S.scr=S.nwRet||'hq';render();};
 window.MGR._t.addNews=addNews;
+
+// ================= MANAGER MODE — STAGE 11: every attribute point counts (linear, from 0) =================
+// per point: Offense +0.15% damage · Defense +0.10% HP and +0.10% armor · Mechanics +0.08% cooldown reduction, +0.05% attack speed
+// Reflex +0.06% move speed, +0.06% crowd-control resistance · Farming +0.12% gold, +0.06% EXP
+const AFX={off:[['damage',0.0015]],def:[['HP',0.001],['armor',0.001]],mec:[['cooldown reduction',0.0008],['attack speed',0.0005]],rfx:[['move speed',0.0006],['CC resistance',0.0006]],frm:[['gold',0.0012],['EXP',0.0006]]};
+MG.AFX=AFX;
+const afxTxt=(a,v)=>AFX[a].map(([n,k])=>`+${(v*k*100).toFixed(1)}% ${n}`).join(', ');
+// show the real effect on the player page
+tabInfo=(function(orig){return function(p){let h=orig(p);for(const a of MG.ATTR){const re=new RegExp(`(data-t=")${MG.ATTR_N[a]}:[^"]*(">\\s*<span>${MG.ATTR_N[a]}</span>)`);h=h.replace(re,`$1${esc(MG.ATTR_N[a]+': '+MG.ATTR_D[a]+'. Every point counts: '+afxTxt(a,p.at[a])+' right now.')}$2`);
+  h=h.replace(new RegExp(`(<span>${MG.ATTR_N[a]}</span><i><em[^>]*></em></i><b>${p.at[a]}</b>)`),`$1<small class="mg-afx">${esc(afxTxt(a,p.at[a]))}</small>`);}return h;};})(tabInfo);
+
+// ================= MANAGER MODE — STAGE 12: stronger pro leagues, real market values, contracts for everyone, scouting fog, living world leagues =================
+// ---------- league strength: League Two ≈ Professional, Premier ≈ Elite, world champions ≈ Star ----------
+LV_GEN.div2.add=24;LV_GEN.div1.add=48;LV_GEN.div2.mx=900;LV_GEN.div1.mx=2000;const WORLD_ADD=14;
+function liftClub(c,add,phase){for(const p of c.players||[]){if((p.phase||0)<phase)p.phase=phase;for(const a of MG.ATTR){p.cap[a]=Math.max(p.cap[a],Math.min(150,MG.STAGES[phase][1]+MG.ri(0,20)));p.at[a]=Math.min(p.cap[a]-1,MG.STAGES[phase][1],p.at[a]+add);}}}
+function migrate14(){const sv=S.save;if(!sv||sv.fix14)return;sv.fix14=true;
+ for(const c of Object.values(sv.clubs||{})){if(c.world)liftClub(c,15+WORLD_ADD,3);else if(c.lv==='div1')liftClub(c,15,2);else if(c.lv==='div2')liftClub(c,9,1);}
+ for(const c of Object.values(sv.clubs||{}))for(const p of c.players||[])if(p.contract==null||p.contract<=0)p.contract=MG.ri(1,3);persist();}
+const _ensureWorld14=ensureWorld;ensureWorld=function(){_ensureWorld14();migrate14();};
+const _genClub14=genClub;genClub=function(nm,short,tier,lv){const c=_genClub14(nm,short,tier,lv);for(const p of c.players)p.contract=MG.ri(1,3);return c;};
+const _gcr14=genClubReplacement;genClubReplacement=function(c,lane){const p=_gcr14(c,lane);p.contract=MG.ri(1,3);if(c.world)liftClub({players:[p]},WORLD_ADD,3);return p;};
+// world clubs are the best of their countries
+const _ewc14=ensureWorldClubs;ensureWorldClubs=function(){const sv=S.save,had=!!sv.world;_ewc14();if(!had){for(const ids of Object.values(sv.world))for(const id of ids)liftClub(sv.clubs[id],WORLD_ADD,3);}worldLeagues();};
+// ---------- market value: grows steeply with quality, young high-potential players cost extra ----------
+marketValue=function(p){const avg=MG.ovr(p)/5,capAvg=MG.ATTR.reduce((s,a)=>s+p.cap[a],0)/5,age=p.age||20;
+ const af=age<=19?1.3:age<=22?1.15:age<=25?1:age<=28?0.8:age<=30?0.6:0.4;
+ const base=300*Math.pow(Math.max(1,avg)/10,2.4),potB=Math.max(0,capAvg-avg)*(age<=22?220:age<=25?120:40);
+ const tr=[p.mt].concat(p.mts||[]).reduce((s,id)=>{const t=MG.MT.find(x=>x.id===id);return s+(t?{C:0,R:1500,E:5000}[t.r]:0);},0);
+ return Math.max(500,Math.round(((base+potB)*af+(p.fans||0)*0.6+tr)/100)*100);};
+// ---------- contracts for AI players: they run down, expired players hit free agency ----------
+const _agingAI14=agingAI;agingAI=function(){_agingAI14();for(const c of Object.values(S.save.clubs||{}))for(const p of c.players||[])p.contract=Math.max(0,(p.contract==null?2:p.contract)-1);};
+const _twOpen14=ACT.twOpen;ACT.twOpen=()=>{const sv=S.save;const freed=[];
+ for(const [id,c] of Object.entries(sv.clubs||{})){if(!c.players||(c.world&&!isPremier()))continue;for(const p of c.players.slice()){if(p.contract>0)continue;if(Math.random()<0.45){c.players=c.players.filter(x=>x!==p);c.players.push(genClubReplacement(c,p.lane));p.contract=0;freed.push([p,c]);}else p.contract=MG.ri(1,3);}}
+ _twOpen14();if(sv.tw){for(const [p,c] of freed.slice(0,10)){sv.tw.fa.push(p);sv.tw.tg.push({pid:p.id,src:'fa',favor:0,rival:Math.random()<0.6?{club:MG.pick(rivalClubs()),favor:MG.ri(5,25)}:null,status:'open',exClub:c.name});if(MG.ovr(p)>=250)addNews('📝',`${p.nick} leaves ${c.name} as a free agent`,'His contract ran out.','transfer');}}persist();};
+// ---------- scouting fog: players outside the club are only estimates ----------
+function knowOf(p){const sv=S.save;if(sv.players.includes(p))return 1;let k=0.45+0.08*facLv('scout');if(p.rep)k=Math.max(k,{E:0.55,D:0.62,C:0.7,B:0.78,A:0.86,S:0.93}[p.rep.rank]||0.6);return Math.min(0.95,k);}
+function fz(p,salt){let h=0;const s=String(p.id)+salt;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return ((h>>>0)%1000)/1000*2-1;}
+function fogged(p){const k=knowOf(p);if(k>=1)return p;const q=Object.assign({},p);q.at={};q.cap={};q.seen={};
+ for(const a of MG.ATTR){const e=(1-k)*0.35;q.at[a]=Math.max(1,Math.round(p.at[a]*(1+fz(p,a)*e)));q.cap[a]=Math.max(q.at[a]+1,Math.round(p.cap[a]*(1+fz(p,'c'+a)*e*1.2)));q.seen[a]=0;}
+ q.potCls=p.rep?p.rep.cls:MG.POT_ORDER[MG.clamp(MG.POT_ORDER.indexOf(p.potCls)+(Math.abs(fz(p,'pc'))>k?Math.sign(fz(p,'pc')):0),0,4)];q._fog=k;return q;}
+MG.fogged=fogged;
+const ovrRange=p=>{const k=knowOf(p);if(k>=1)return String(MG.ovr(p));const o=MG.ovr(fogged(p)),w=Math.round(o*(1-k)*0.25);return `${o-w}–${o+w}`;};
+// profile & cards use the estimate
+const _pview14=SCR.pview;SCR.pview=()=>{const p=findAny(S.pvId);if(!p)return _pview14();const k=knowOf(p);if(k>=1)return _pview14();
+ const sv=S.save;let real=null;const swap=(obj)=>{for(const c of [sv.players,sv.prospects||[],(sv.tw&&sv.tw.fa)||[]]){const i=c.indexOf(p);if(i>=0){c[i]=obj;return c;}}for(const c of Object.values(sv.clubs)){const i=(c.players||[]).indexOf(p);if(i>=0){c.players[i]=obj;return c.players;}}return null;};
+ const f=fogged(p);f.id=p.id;swap(f);let h;try{h=_pview14();}finally{swap(p);}
+ return h.replace('<div class="mg-panel scroll">',`<div class="mg-panel scroll"><div class="mg-fog">🔍 Scouting estimate (${Math.round(k*100)}% reliable): attributes, potential and caps may be off — exact numbers once he joins your club. OVR ${ovrRange(p)} · Contract ${p.contract==null?'?':p.contract+' season'+(p.contract===1?'':'s')}</div>`);};
+const _pcard14=pcard;pcard=function(p,src,extra){let h=_pcard14(p,src,extra);if(knowOf(p)>=1)return h;return h.replace(/<div class="mg-rs"><small>OVR<\/small><b>\d+<\/b><\/div>/,`<div class="mg-rs"><small>OVR</small><b>${ovrRange(p)}</b></div>`);};
+// ---------- living world: every country has a Premier League (6) and a Second Division (4) with promotion/relegation ----------
+const WORLD2={PH:['Iloilo Hawks','Bacolod Bulls','Baguio Pines','Laguna Lions','Pampanga Kings','Zamboanga Rays'],MY:['Ipoh Cobras','Melaka Knights','Kuching Cats','Shah Alam Stars','Selangor Wolves','Kedah Eagles'],VN:['Hai Phong Sharks','Can Tho Tigers','Nha Trang Waves','Vung Tau Comets','Dalat Pines','Bien Hoa Bulls'],TH:['Pattaya Sharks','Khon Kaen Kings','Hat Yai Hawks','Korat Lions','Udon Stars','Rayong Rockets'],
+ JP:['Nagoya Samurai','Yokohama Mecha','Fukuoka Phoenix','Kobe Ninjas','Sendai Storm','Hiroshima Carp'],KR:['Gwangju Tigers','Daejeon Dragons','Suwon Bluewings','Ulsan Whales','Jeju Waves','Changwon Knights'],CN:['Wuhan Thunder','Hangzhou Lotus','Xi\'an Warriors','Nanjing Cranes','Tianjin Titans','Qingdao Sharks'],BR:['Porto Alegre Gauchos','Salvador Suns','Fortaleza Lions','Manaus Jaguars','Belém Rays','Brasília Hawks']};
+function worldLeagues(){const sv=S.save;if(!sv.world)return;sv.wl=sv.wl||{};for(const [ct,ids] of Object.entries(sv.world)){if(sv.wl[ct])continue;const names=WORLD2[ct]||[];const prem=ids.slice(),sec=[];
+  for(let i=0;i<6&&names[i];i++){const n=names[i];const c=genClub(n,n.split(' ').map(w=>w[0]).join('').slice(0,3).toUpperCase(),MG.ri(-4,4),i<2?'div1':'div2');c.ct=ct;c.world=true;const used=new Set(sv.nicks.map(x=>x.toLowerCase()));for(const p of c.players){p.ct=ct;const nn=MG.genNick(used,ct);used.add(nn.toLowerCase());sv.nicks.push(nn);p.nick=nn;}if(i<2){liftClub(c,WORLD_ADD,3);prem.push(c.id);}else sec.push(c.id);}
+  sv.wl[ct]={prem,sec,last:null};sv.world[ct]=prem;}}
+const wTeamStr=id=>{const c=S.save.clubs[id];return c?c.players.reduce((s,p)=>s+MG.ovr(p),0)/c.players.length:0;};
+function simTable(ids,double){const T={};for(const t of ids)T[t]={w:0,l:0,pts:0};for(let r=0;r<(double?2:1);r++)for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){const a=ids[i],b=ids[j],pa=1/(1+Math.pow(10,(wTeamStr(b)-wTeamStr(a))/60));if(Math.random()<pa){T[a].w++;T[a].pts+=3;T[b].l++;}else{T[b].w++;T[b].pts+=3;T[a].l++;}}
+ return ids.slice().sort((x,y)=>T[y].pts-T[x].pts||wTeamStr(y)-wTeamStr(x)).map(id=>({id,...T[id]}));}
+function worldSeason(){const sv=S.save;if(!sv.wl)return;for(const [ct,L] of Object.entries(sv.wl)){const P=simTable(L.prem,true),Sx=simTable(L.sec,true);const champ=P[0].id,down=P[P.length-1].id,up=Sx[0].id;
+  L.prem=L.prem.filter(x=>x!==down).concat([up]);L.sec=L.sec.filter(x=>x!==up).concat([down]);sv.world[ct]=L.prem;L.last={prem:P,sec:Sx,champ,up,down,y:sv.date.y};
+  sv.clubs[up].lv='div1';sv.clubs[down].lv='div2';liftClub(sv.clubs[up],6,2);
+  addNews(MG.CTRY[ct][1],`${sv.clubs[champ].name} win the ${MG.CTRY[ct][0]} Premier League`,`${sv.clubs[up].name} promoted · ${sv.clubs[down].name} relegated`,'world');}}
+// the other domestic division plays its season too
+function domesticSeason(){const sv=S.save,cur=sv.comp&&sv.comp.id;for(const lid of ['div1','div2']){if(lid===cur)continue;const ids=(sv.leagues&&sv.leagues[lid]||[]).filter(x=>x!=='me'&&sv.clubs[x]);if(ids.length<4)continue;const T=simTable(ids,true);sv.dlast=sv.dlast||{};sv.dlast[lid]={table:T,y:sv.date.y};addNews('🏆',`${sv.clubs[T[0].id].name} win the ${COMPS[lid].name}`,'','world');}}
+const _seasonReview14=seasonReview;seasonReview=function(){const r=_seasonReview14();try{worldSeason();domesticSeason();}catch(e){}return r;};
+// world screen: tables per country, both divisions
+const _world14=SCR.world;SCR.world=()=>{const sv=S.save,ct=S.wct,L=sv.wl&&sv.wl[ct];if(!L)return _world14();
+ const tbl=(ids,last,title)=>{const rows=(last||ids.map(id=>({id,w:0,l:0,pts:0})));return `<div class="mg-sec">${title}</div>${rows.map((r,i)=>{const c=sv.clubs[r.id];if(!c)return '';return `<div class="mg-wcl"><b>#${i+1}</b><img src="${logoURL(c,64)}"><div class="mg-rn"><b>${esc(c.name)}</b><small>Team OVR ${Math.round(wTeamStr(r.id))}${last?` · ${r.w}W ${r.l}L · ${r.pts} pts`:''}</small></div><div class="mg-wcp">${c.players.map(p=>`<span data-a="pview" data-k="${p.id}"><em class="mg-ln">${MG.LANE_N[p.lane]}</em> ${esc(p.nick)} <small>${ovrRange(p)}</small></span>`).join('')}</div></div>`;}).join('')}`;};
+ const lp=L.last;return frame(hqTop(),`<div class="mg-tabs">${Object.keys(sv.world).map(k=>`<button class="${ct===k?'on':''}" data-a="wTab" data-k="${k}">${MG.CTRY[k][1]} ${MG.CTRY[k][0]}</button>`).join('')}</div>
+ ${lp?`<div class="mg-note">Last season (Year ${lp.y}): 🏆 ${esc(sv.clubs[lp.champ].name)} · ⬆️ ${esc(sv.clubs[lp.up].name)} · ⬇️ ${esc(sv.clubs[lp.down].name)}</div>`:''}
+ ${tbl(L.prem,null,`${MG.CTRY[ct][1]} ${MG.CTRY[ct][0]} Premier League`)}${tbl(L.sec,null,'Second Division')}${lp?tbl(null,lp.prem,'Last season · Premier table'):''}`,B('◀ Back','comp',{c:'gray'}));};
 
 })();
 // ================= MONSTERS: Chameleos (turtle) & Dragon line (lord) =================
